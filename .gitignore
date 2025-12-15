@@ -1,0 +1,77 @@
+# C++ 编译产物
+*.o
+*.obj
+*.so
+*.a
+*.lib
+*.dylib
+*.dll
+*.exe
+
+# 可执行文件
+server
+client
+
+# CMake 生成的文件和目录
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+*.cmake
+!CMakeLists.txt
+
+# 构建目录
+build/
+bin/
+lib/
+out/
+debug/
+release/
+
+# IDE 和编辑器配置
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# 调试文件
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# 依赖库
+third_party/
+external/
+
+# 日志文件
+*.log
+
+# 临时文件
+*.tmp
+*.temp
+*.bak
+
+# 文档生成的临时文件
+*.aux
+*.out
+*.toc
+
+# Protobuf 生成的文件
+*.pb.cc
+*.pb.h
+
+# 下载目录 (文件传输功能保存的文件)
+downloads/
+
+# Core dumps
+core
+core.*
+
+# 打包文件
+*.tar
+*.tar.gz
+*.zip
+*.7z
