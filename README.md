@@ -31,10 +31,12 @@ dbus_exercise_huduo/
 │   │   ├── FDBusProtocol.h        # FDBus 协议定义（方法ID、广播ID）
 │   │   ├── DataStorage.h          # 数据存储单例类
 │   │   ├── TestServiceImpl.h      # ITestService 实现类
+│   │   ├── TestServer.h           # FDBus Server 封装类
 │   │   └── LogUtil.h              # 日志工具类
 │   ├── Sources/                   # 源文件目录
 │   │   ├── DataStorage.cpp
 │   │   ├── TestServiceImpl.cpp
+│   │   ├── TestServer.cpp
 │   │   └── LogUtil.cpp
 │   └── Tests/                     # 单元测试目录
 │       ├── test_data_storage.cpp
@@ -242,7 +244,21 @@ enum class BroadcastId {
 - ✅ 数据正确性验证
 - ✅ TestInfo 结构体完整性测试
 
-**测试结果**: 100% 通过（2/2 测试套件）
+**测试结果**: 100% 通过（12 tests / 2 test suites）
+
+### FDBus 类型兼容性处理
+
+由于 FDBus CFdbSimpleSerializer 不直接支持某些 C++ 基础类型，采用以下转换策略：
+
+**1. bool 类型**
+- **序列化**: `bool` → `uint8_t` (使用 `static_cast`)
+- **反序列化**: `uint8_t` → `bool` (使用 `static_cast`)
+
+**2. double 类型**
+- **方案**: 使用 `std::memcpy` 进行类型安全转换
+- **序列化**: `double` → `uint64_t` (通过 memcpy)
+- **反序列化**: `uint64_t` → `double` (通过 memcpy)
+- **优势**: 符合 C++ 标准，避免严格别名规则（strict aliasing）问题，编译器会优化为直接操作
 
 ## 📝 Git 提交规范
 
@@ -293,12 +309,12 @@ enum class BroadcastId {
 - [x] FDBus 协议定义
 - [x] DataStorage 数据存储层实现
 - [x] TestServiceImpl 业务逻辑层实现
+- [x] TestServer IPC 通信层实现（FDBus Server 封装）
 - [x] glog 日志系统集成
 - [x] GTest 单元测试框架
 - [x] libtraining.so 动态库编译
 
 ### 🚧 进行中
-- [ ] TestServer (FDBus Server 封装)
 - [ ] ServerMain 可执行文件
 - [ ] TestClient (FDBus Client 封装)
 - [ ] TestListenerImpl (监听器实现)

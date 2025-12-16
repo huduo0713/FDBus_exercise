@@ -38,6 +38,7 @@ find_package(glog REQUIRED)
 file(GLOB SERVICE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/DataStorage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestServiceImpl.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestServer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/LogUtil.cpp
 )
 
