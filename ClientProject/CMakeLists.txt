@@ -23,7 +23,11 @@ message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 # 包含目录
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Include)
 
+# 查找依赖库
+find_package(glog REQUIRED)
+
 # 源文件和目标的添加将在后续开发阶段完成
 # TODO: 添加源文件
 # TODO: 创建 client 可执行文件
 # TODO: 链接 libtraining.so 动态库
+# TODO: 链接 glog 库
