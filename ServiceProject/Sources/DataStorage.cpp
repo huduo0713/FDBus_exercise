@@ -1,5 +1,5 @@
 #include "DataStorage.h"
-#include <iostream>
+#include <glog/logging.h>
 
 DataStorage& DataStorage::GetInstance() {
     static DataStorage instance;
@@ -9,34 +9,34 @@ DataStorage& DataStorage::GetInstance() {
 void DataStorage::SetBool(bool value) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_bool_value = value;
-    std::cout << "[DataStorage] Bool 设置为: " << (value ? "true" : "false") << std::endl;
+    LOG(INFO) << "[DataStorage] Bool 设置为: " << (value ? "true" : "false");
 }
 
 void DataStorage::SetInt(int value) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_int_value = value;
-    std::cout << "[DataStorage] Int 设置为: " << value << std::endl;
+    LOG(INFO) << "[DataStorage] Int 设置为: " << value;
 }
 
 void DataStorage::SetDouble(double value) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_double_value = value;
-    std::cout << "[DataStorage] Double 设置为: " << value << std::endl;
+    LOG(INFO) << "[DataStorage] Double 设置为: " << value;
 }
 
 void DataStorage::SetString(const std::string& value) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_string_value = value;
-    std::cout << "[DataStorage] String 设置为: \"" << value << "\"" << std::endl;
+    LOG(INFO) << "[DataStorage] String 设置为: \"" << value << "\"";
 }
 
 void DataStorage::SetInfo(const TestInfo& value) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_info_value = value;
-    std::cout << "[DataStorage] TestInfo 设置为: {bool=" << (value.bool_param ? "true" : "false")
+    LOG(INFO) << "[DataStorage] TestInfo 设置为: {bool=" << (value.bool_param ? "true" : "false")
               << ", int=" << value.int_param
               << ", double=" << value.double_param
-              << ", string=\"" << value.string_param << "\"}" << std::endl;
+              << ", string=\"" << value.string_param << "\"}";
 }
 
 bool DataStorage::GetBool() const {
