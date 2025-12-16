@@ -41,30 +41,34 @@ int main(int argc, char* argv[]) {
     worker.start();
     LOG(INFO) << "[ServerMain] Worker thread started";
     
-    // 创建并启动 TestServer
+    // 创建并启动 TestServer（放在单独作用域内，确保在日志关闭前析构）
     const char* server_name = "TestService";
-    TestServer server(server_name, &worker);
-    
-    // 启用事件缓存（可选，但建议启用）
-    server.enableEventCache(true);
-    
-    // 绑定到 FDBus（使用 svc:// 协议）
-    std::string server_url = std::string(FDB_URL_SVC) + server_name;
-    server.bind(server_url.c_str());
-    LOG(INFO) << "[ServerMain] Server bound to: " << server_url;
-    LOG(INFO) << "[ServerMain] Server is ready, waiting for client connections...";
-    
-    // 主循环：保持服务运行
-    std::cout << "Server is running. Press Ctrl+C to stop.\n";
-    while (g_running) {
-        // 每秒检查一次退出标志
-        sleep(1);
+    {
+        TestServer server(server_name, &worker);
+        
+        // 启用事件缓存（可选，但建议启用）
+        server.enableEventCache(true);
+        
+        // 绑定到 FDBus（使用 svc:// 协议）
+        std::string server_url = std::string(FDB_URL_SVC) + server_name;
+        server.bind(server_url.c_str());
+        LOG(INFO) << "[ServerMain] Server bound to: " << server_url;
+        LOG(INFO) << "[ServerMain] Server is ready, waiting for client connections...";
+        
+        // 主循环：保持服务运行
+        std::cout << "Server is running. Press Ctrl+C to stop.\n";
+        while (g_running) {
+            // 每秒检查一次退出标志
+            sleep(1);
+        }
+        
+        // 优雅退出
+        LOG(INFO) << "[ServerMain] Stopping server...";
+        server.unbind();
+        LOG(INFO) << "[ServerMain] Server unbound";
+        LOG(INFO) << "[ServerMain] Server object will be destroyed...";
     }
-    
-    // 优雅退出
-    LOG(INFO) << "[ServerMain] Stopping server...";
-    server.unbind();
-    LOG(INFO) << "[ServerMain] Server unbound";
+    LOG(INFO) << "[ServerMain] Server object destroyed";
     
     // 停止 Worker 线程
     worker.flush();

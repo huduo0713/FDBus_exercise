@@ -254,7 +254,352 @@ Result: ✅ Success
 - **Server 日志**: `ServiceProject/build/log/server.log.*`
 - **Client 日志**: `ClientProject/build/log/client.log.*`
 - **日志轮转**: 最多保存 5 个文件，每个最大 10MB
+## 🏗️ 系统架构
 
+### 完整启动流程
+
+#### 1️⃣ 启动 name_server（FDBus 注册中心）
+
+```bash
+cd /home/linux/software/fdbus/build
+./name_server &
+```
+
+**作用**：
+- FDBus 的服务注册和发现中心
+- 维护服务名称到地址的映射表
+- Server 绑定时注册 `"TestService" → "svc://TestService"`
+- Client 连接时查询服务地址
+
+#### 2️⃣ 启动 Server（服务端进程）
+
+```bash
+cd ~/dbus_exercise_huduo/ServiceProject/build
+./server
+```
+
+**初始化顺序**：
+
+```
+1. main() 入口
+   ↓
+2. LogUtil::Init("server")
+   - 初始化 glog 日志系统
+   - 日志目录：./log/server.log.*
+   ↓
+3. signal(SIGINT/SIGTERM, SignalHandler)
+   - 注册信号处理器（Ctrl+C 优雅退出）
+   ↓
+4. FDB_CONTEXT->start()
+   - 启动 FDBus 全局上下文
+   - 创建事件循环线程
+   ↓
+5. CBaseWorker worker
+   worker.start()
+   - 启动工作线程处理 IPC 消息
+   ↓
+6. TestServiceImpl service_impl
+   - 创建业务逻辑层实例
+   - 注册数据变更回调
+   ↓
+7. TestServer server("TestService", &worker)
+   - 创建 FDBus Server 封装
+   - 关联 TestServiceImpl
+   ↓
+8. server.enableEventCache(true)
+   - 启用事件缓存（新客户端连接时推送历史事件）
+   ↓
+9. server.bind("svc://TestService")
+   - 绑定到 name_server
+   - 注册服务名称
+   - 开始监听客户端连接
+   ↓
+10. while(g_running) { sleep(1); }
+    - 主循环保持服务运行
+```
+
+#### 3️⃣ 启动 Client（客户端进程）
+
+```bash
+cd ~/dbus_exercise_huduo/ClientProject/build
+./client
+```
+
+**初始化顺序**：
+
+```
+1. main() 入口
+   ↓
+2. LogUtil::Init("client")
+   - 初始化 glog 日志系统
+   ↓
+3. FDB_CONTEXT->start()
+   - 启动 FDBus 上下文
+   ↓
+4. CBaseWorker worker
+   worker.start()
+   - 启动工作线程
+   ↓
+5. TestListenerImpl listener
+   - 创建事件监听器实例
+   ↓
+6. TestClient client("TestClient", &worker)
+   client.SetListener(&listener)
+   - 创建 FDBus Client 封装
+   - 设置事件监听器
+   ↓
+7. client.connect("svc://TestService")
+   - 向 name_server 查询服务地址
+   - 建立与 Server 的连接
+   ↓
+8. client.SubscribeEvents()
+   - 订阅所有 5 种事件类型
+   - Server 推送缓存的历史事件（如果有）
+   ↓
+9. while(running) { ShowMenu(); ... }
+   - 显示交互式菜单
+   - 等待用户输入
+```
+
+### 数据流详解
+
+#### 场景 1：Client 调用 SetTestInt(42)
+
+```
+┌─────────────┐                                  ┌─────────────┐
+│   Client    │                                  │   Server    │
+│  (进程 A)    │                                  │  (进程 B)    │
+└─────────────┘                                  └─────────────┘
+      │                                                  │
+      │ 1. 用户输入：选择 2，输入 42                       │
+      │                                                  │
+      ├─────────────────────────────────────────────────▶│
+      │   FDBus IPC Message                              │
+      │   MethodId: METHOD_SET_INT (2)                   │
+      │   Payload: [42] (序列化为 int32_t)                │
+      │                                                  │
+      │                                      2. 接收消息  │
+      │                                      TestServer::onInvoke()
+      │                                      ↓           │
+      │                                      switch(METHOD_SET_INT)
+      │                                      ↓           │
+      │                                      TestServer::HandleSetInt()
+      │                                      ↓           │
+      │                                      反序列化: value = 42
+      │                                      ↓           │
+      │                                      3. 调用业务逻辑
+      │                                      TestServiceImpl::SetTestInt(42)
+      │                                      ↓           │
+      │                                      4. 保存数据  │
+      │                                      DataStorage::SetInt(42)
+      │                                      m_int_value = 42
+      │                                      ↓           │
+      │                                      5. 触发回调  │
+      │                                      m_int_changed_callback(42)
+      │                                      ↓           │
+      │                                      6. 返回成功  │
+      │   Reply: [true]                      msg->reply()│
+      │◀─────────────────────────────────────────────────┤
+      │                                                  │
+      │ 7. 接收回复                                       │
+      │    TestClient::InvokeSync() 返回 true             │
+      │    显示 "✅ Success"                               │
+      │                                                  │
+      │                                      8. 广播事件  │
+      │                                      TestServer::BroadcastIntChanged(42)
+      │                                      ↓           │
+      │                                      server.broadcast()
+      │                                      BroadcastId: BROADCAST_INT_CHANGED
+      │   FDBus Broadcast Message            Payload: [42]
+      │◀─────────────────────────────────────────────────┤
+      │                                                  │
+      │ 9. 接收广播（后台线程）                            │
+      │    TestClient::onBroadcast()                     │
+      │    ↓                                             │
+      │    switch(BROADCAST_INT_CHANGED)                 │
+      │    ↓                                             │
+      │    反序列化: value = 42                           │
+      │    ↓                                             │
+      │    listener->OnTestIntChanged(42)                │
+      │    ↓                                             │
+      │    TestListenerImpl::OnTestIntChanged(42)        │
+      │    ↓                                             │
+      │    输出: "[📢 Event] Int Changed: 42"             │
+      │                                                  │
+```
+
+#### 场景 2：Client 调用 GetTestInt()
+
+```
+┌─────────────┐                                  ┌─────────────┐
+│   Client    │                                  │   Server    │
+└─────────────┘                                  └─────────────┘
+      │                                                  │
+      │ 1. 用户输入：选择 7                               │
+      │                                                  │
+      ├─────────────────────────────────────────────────▶│
+      │   FDBus IPC Message                              │
+      │   MethodId: METHOD_GET_INT (11)                  │
+      │   Payload: [] (无参数)                           │
+      │                                                  │
+      │                                      2. 接收消息  │
+      │                                      TestServer::onInvoke()
+      │                                      ↓           │
+      │                                      TestServer::HandleGetInt()
+      │                                      ↓           │
+      │                                      3. 查询数据  │
+      │                                      TestServiceImpl::GetTestInt()
+      │                                      ↓           │
+      │                                      DataStorage::GetInt()
+      │                                      return m_int_value (42)
+      │                                      ↓           │
+      │                                      4. 序列化返回值
+      │   Reply: [42]                        msg->reply()│
+      │◀─────────────────────────────────────────────────┤
+      │                                                  │
+      │ 5. 接收回复                                       │
+      │    TestClient::InvokeSync()                      │
+      │    反序列化: value = 42                           │
+      │    ↓                                             │
+      │    TestClient::GetTestInt(value)                 │
+      │    返回 true                                      │
+      │    ↓                                             │
+      │    显示 "✅ Int value: 42"                        │
+      │                                                  │
+```
+
+### 分层架构
+
+#### Server 端分层架构
+
+```
+┌─────────────────────────────────────────────────────┐
+│                  ServerMain.cpp                      │
+│                  (可执行文件入口)                      │
+│  - 初始化 FDBus Context & Worker                     │
+│  - 信号处理 (Ctrl+C)                                 │
+│  - 主循环                                            │
+└──────────────────┬──────────────────────────────────┘
+                   │ 创建和管理
+                   ↓
+┌─────────────────────────────────────────────────────┐
+│                  TestServer.cpp                      │
+│              (FDBus Server 封装层)                    │
+│  - 继承 CBaseServer                                  │
+│  - onInvoke() 接收 IPC 请求                          │
+│  - HandleSetXXX() / HandleGetXXX() 处理方法          │
+│  - BroadcastXXXChanged() 广播事件                    │
+└──────────────────┬──────────────────────────────────┘
+                   │ 调用
+                   ↓
+┌─────────────────────────────────────────────────────┐
+│              TestServiceImpl.cpp                     │
+│                (业务逻辑层)                           │
+│  - 实现 ITestService 接口                            │
+│  - SetTestXXX() / GetTestXXX() 实现                  │
+│  - 注册回调通知 TestServer                           │
+└──────────────────┬──────────────────────────────────┘
+                   │ 调用
+                   ↓
+┌─────────────────────────────────────────────────────┐
+│               DataStorage.cpp                        │
+│                (数据存储层)                           │
+│  - 单例模式                                          │
+│  - 线程安全 (std::mutex)                             │
+│  - 存储所有数据 (m_bool_value, m_int_value, ...)    │
+└─────────────────────────────────────────────────────┘
+```
+
+#### Client 端分层架构
+
+```
+┌─────────────────────────────────────────────────────┐
+│                  ClientMain.cpp                      │
+│                  (可执行文件入口)                      │
+│  - 初始化 FDBus Context & Worker                     │
+│  - 交互式菜单循环                                     │
+│  - 用户输入处理                                       │
+└──────────────────┬──────────────────────────────────┘
+                   │ 调用
+                   ↓
+┌─────────────────────────────────────────────────────┐
+│                  TestClient.cpp                      │
+│              (FDBus Client 封装层)                    │
+│  - 继承 CBaseClient                                  │
+│  - SetTestXXX() / GetTestXXX() 发起 IPC 请求         │
+│  - InvokeSync() 同步调用实现                         │
+│  - onBroadcast() 接收广播事件                        │
+│  - SubscribeEvents() 订阅事件                        │
+└──────────────────┬──────────────────────────────────┘
+                   │ 回调
+                   ↓
+┌─────────────────────────────────────────────────────┐
+│              TestListenerImpl.cpp                    │
+│                (事件监听层)                           │
+│  - 实现 ITestListener 接口                           │
+│  - OnTestXXXChanged() 处理事件                       │
+│  - 输出到控制台 + 日志                                │
+└─────────────────────────────────────────────────────┘
+```
+
+### 线程模型
+
+```
+Server 进程:
+  ├─ 主线程: main() 运行主循环，sleep(1) 等待退出信号
+  ├─ FDBus 事件线程: 处理 IPC 消息接收和分发
+  └─ Worker 线程: 执行 onInvoke() 回调处理业务逻辑
+
+Client 进程:
+  ├─ 主线程: main() 显示菜单，阻塞等待用户输入
+  ├─ FDBus 事件线程: 处理广播消息接收
+  └─ Worker 线程: 执行 onBroadcast() 回调触发监听器
+```
+
+**说明**：事件通知在后台 Worker 线程处理，因此可能在菜单提示之间异步输出。为改善用户体验，每个事件处理完成后会重新显示 `Enter choice: ` 提示符。
+
+### FDBus 消息格式
+
+#### 方法调用消息 (Client → Server)
+
+```cpp
+CFdbMessage {
+    code: MethodId (1-14)           // 方法 ID
+    payload: 序列化的参数             // 使用 CFdbSimpleSerializer
+    session_id: 客户端会话 ID
+}
+```
+
+#### 回复消息 (Server → Client)
+
+```cpp
+CFdbMessage {
+    code: 原方法 ID
+    payload: 序列化的返回值
+    status: 是否成功
+}
+```
+
+#### 广播消息 (Server → All Clients)
+
+```cpp
+CFdbMessage {
+    code: BroadcastId (100-104)     // 广播 ID
+    payload: 序列化的事件数据
+    topic: 可选的主题
+}
+```
+
+### 类型转换策略
+
+由于 FDBus `CFdbSimpleSerializer` 不直接支持某些 C++ 基础类型，采用以下转换策略：
+
+| 类型 | 序列化 | 反序列化 | 方法 |
+|------|--------|----------|------|
+| `bool` | `bool → uint8_t` | `uint8_t → bool` | `static_cast` |
+| `double` | `double → uint64_t` | `uint64_t → double` | `std::memcpy`（保持位模式）|
+| `int32_t` | 直接序列化 | 直接反序列化 | FDBus 原生支持 |
+| `std::string` | 直接序列化 | 直接反序列化 | FDBus 原生支持 |
 ## �📊 实现细节
 
 ### DataStorage（数据存储层）

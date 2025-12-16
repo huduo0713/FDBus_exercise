@@ -22,6 +22,14 @@ public:
     static void Shutdown();
     
 private:
+    /**
+     * @brief 清理旧日志文件
+     * @param log_dir 日志目录
+     * @param prefix 日志文件前缀
+     * @param max_files 最多保留的文件数量
+     */
+    static void CleanOldLogs(const std::string& log_dir, const std::string& prefix, int max_files);
+    
     LogUtil() = delete;
     ~LogUtil() = delete;
 };

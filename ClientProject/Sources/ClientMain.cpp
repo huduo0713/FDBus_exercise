@@ -45,35 +45,36 @@ int main(int argc, char* argv[]) {
     worker.start();
     LOG(INFO) << "[ClientMain] Worker thread started";
     
-    // 创建监听器
-    TestListenerImpl listener;
-    LOG(INFO) << "[ClientMain] Listener created";
-    
-    // 创建客户端并连接到服务器
-    const char* client_name = "TestClient";
-    TestClient client(client_name, &worker);
-    client.SetListener(&listener);
-    
-    // 连接到服务器（使用 svc:// 协议）
-    const char* server_name = "TestService";
-    std::string server_url = std::string(FDB_URL_SVC) + server_name;
-    client.connect(server_url.c_str());
-    LOG(INFO) << "[ClientMain] Connecting to server: " << server_url;
-    
-    // 等待连接建立
-    std::cout << "Waiting for connection to server..." << std::endl;
-    sleep(3);
-    
-    // 订阅所有广播事件
-    client.SubscribeEvents();
-    
-    std::cout << "\n✅ Connected to server!" << std::endl;
-    std::cout << "📢 Event notifications will appear automatically when data changes." << std::endl;
-    std::cout << "📝 Note: Event messages may appear between menu prompts.\n" << std::endl;
-    
-    // 主循环：显示菜单并处理用户输入
-    bool running = true;
-    while (running) {
+    // 创建监听器和客户端（放在单独作用域内，确保在日志关闭前析构）
+    {
+        TestListenerImpl listener;
+        LOG(INFO) << "[ClientMain] Listener created";
+        
+        // 创建客户端并连接到服务器
+        const char* client_name = "TestClient";
+        TestClient client(client_name, &worker);
+        client.SetListener(&listener);
+        
+        // 连接到服务器（使用 svc:// 协议）
+        const char* server_name = "TestService";
+        std::string server_url = std::string(FDB_URL_SVC) + server_name;
+        client.connect(server_url.c_str());
+        LOG(INFO) << "[ClientMain] Connecting to server: " << server_url;
+        
+        // 等待连接建立
+        std::cout << "Waiting for connection to server..." << std::endl;
+        sleep(3);
+        
+        // 订阅所有广播事件
+        client.SubscribeEvents();
+        
+        std::cout << "\n✅ Connected to server!" << std::endl;
+        std::cout << "📢 Event notifications will appear automatically when data changes." << std::endl;
+        std::cout << "📝 Note: Event messages may appear between menu prompts.\n" << std::endl;
+        
+        // 主循环：显示菜单并处理用户输入
+        bool running = true;
+        while (running) {
         ShowMenu();
         
         int choice;
@@ -206,12 +207,15 @@ int main(int argc, char* argv[]) {
                 std::cout << "❌ Invalid choice, please try again." << std::endl;
                 break;
         }
+        }
+        
+        // 清理资源
+        LOG(INFO) << "[ClientMain] Disconnecting from server...";
+        client.disconnect();
+        LOG(INFO) << "[ClientMain] Client disconnected";
+        LOG(INFO) << "[ClientMain] Client and listener objects will be destroyed...";
     }
-    
-    // 清理资源
-    LOG(INFO) << "[ClientMain] Disconnecting from server...";
-    client.disconnect();
-    LOG(INFO) << "[ClientMain] Client disconnected";
+    LOG(INFO) << "[ClientMain] Client and listener objects destroyed";
     
     // 停止 Worker 线程
     worker.flush();
