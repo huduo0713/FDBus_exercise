@@ -80,4 +80,11 @@ target_link_libraries(test_service_impl
 )
 add_test(NAME TestServiceImplTest COMMAND test_service_impl)
 
-# TODO: 创建 server 可执行文件（添加 ServerMain.cpp 后）
+# ==================== Server 可执行文件 ====================
+add_executable(server Sources/ServerMain.cpp)
+target_link_libraries(server
+    training
+    fdbus
+    glog::glog
+    pthread
+)
