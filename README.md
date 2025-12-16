@@ -600,6 +600,198 @@ CFdbMessage {
 | `double` | `double → uint64_t` | `uint64_t → double` | `std::memcpy`（保持位模式）|
 | `int32_t` | 直接序列化 | 直接反序列化 | FDBus 原生支持 |
 | `std::string` | 直接序列化 | 直接反序列化 | FDBus 原生支持 |
+
+## 🔍 实现原理深入
+
+### 内存管理机制
+
+#### CBaseJob::Ptr 智能指针
+
+FDBus 使用 `CBaseJob::Ptr` 智能指针（类似 `std::shared_ptr`）自动管理消息对象的生命周期：
+
+```cpp
+// 客户端创建消息
+CBaseJob::Ptr msg_ref(new CFdbMessage(method_id));  // ✅ 引用计数 = 1
+
+// 调用 invoke，FDBus 内部增加引用计数
+invoke(msg_ref, data, size);  // 引用计数 = 2
+
+// 服务器接收消息（同一个对象）
+void TestServer::onInvoke(CBaseJob::Ptr& msg_ref) {  // 引用计数 = 3
+    auto msg = castToMessage<CFdbMessage*>(msg_ref);
+    msg->reply(msg_ref, ...);  // 发送回复
+}  // 引用计数 = 2
+
+// invoke() 返回后，客户端继续使用
+auto msg = castToMessage<CFdbMessage*>(msg_ref);  // 引用计数 = 2
+msg->getPayloadBuffer();
+
+// 函数结束，msg_ref 超出作用域
+}  // 引用计数 = 0，自动调用 delete，释放内存
+```
+
+**关键点**：
+- ✅ **无需手动 delete**：智能指针自动管理
+- ✅ **跨进程安全**：每个进程独立管理引用计数
+- ✅ **多线程安全**：引用计数操作是原子的
+
+### 同步调用实现原理
+
+#### 客户端：InvokeSync() 阻塞机制
+
+完整代码见 [TestClient.cpp](ClientProject/Sources/TestClient.cpp#L307-L332)
+
+**关键步骤**：
+
+1. **创建消息对象**
+   ```cpp
+   CBaseJob::Ptr msg_ref(new CFdbMessage(method_id));
+   ```
+
+2. **发送并阻塞等待**
+   ```cpp
+   invoke(msg_ref, serializer.buffer(), serializer.bufferSize());  // ← 阻塞在这里
+   ```
+   
+   FDBus `invoke()` 内部流程：
+   - 分配唯一消息ID
+   - 序列化并通过 Unix Socket 发送到服务器
+   - `std::condition_variable.wait()` 阻塞当前线程
+   - 等待服务器调用 `msg->reply()` 后被唤醒
+
+3. **收到回复后继续执行**
+   ```cpp
+   auto msg = castToMessage<CFdbMessage*>(msg_ref);
+   if (msg->isStatus()) {  // 检查错误
+       // 处理错误...
+   }
+   reply_data.reset(msg->getPayloadBuffer(), msg->getPayloadSize());
+   ```
+
+#### 服务器：onInvoke() 处理并回复
+
+完整代码见 [TestServer.cpp](ServiceProject/Sources/TestServer.cpp#L20-L63)
+
+**处理流程**：
+
+```cpp
+void TestServer::onInvoke(CBaseJob::Ptr& msg_ref) {
+    auto msg = castToMessage<CFdbMessage*>(msg_ref);
+    FdbMsgCode_t method_id = msg->code();
+    
+    switch (static_cast<MethodId>(method_id)) {
+        case MethodId::METHOD_SET_INT:
+            HandleSetInt(msg_ref);  // 传递 msg_ref
+            break;
+    }
+}
+
+void TestServer::HandleSetInt(CBaseJob::Ptr& msg_ref) {
+    // 1. 反序列化参数
+    CFdbSimpleDeserializer deserializer(...);
+    int32_t value;
+    deserializer >> value;
+    
+    // 2. 调用业务逻辑
+    bool result = m_service_impl.SetTestInt(value);
+    
+    // 3. 序列化返回值
+    CFdbSimpleSerializer serializer;
+    serializer << static_cast<uint8_t>(result);
+    
+    // 4. 🔑 回复客户端（唤醒客户端阻塞线程）
+    msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize());
+    
+    // 5. 广播事件（异步，不阻塞）
+    if (result) {
+        BroadcastIntChanged(value);
+    }
+}
+```
+
+### msg_ref 的完整生命周期
+
+以 `client.SetTestInt(42)` 为例：
+
+```
+┌─────────────────────────────────────────┐
+│ 客户端进程 (PID: 1001)                   │
+└─────────────────────────────────────────┘
+
+1. TestClient::SetTestInt(42)
+   └─ InvokeSync(METHOD_SET_INT, ...)
+      ├─ CBaseJob::Ptr msg_ref(new CFdbMessage(2))
+      │  └─ 内存: 0x7f8a1c000100 (客户端堆)
+      │  └─ 引用计数: 1
+      │
+      ├─ invoke(msg_ref, ...)
+      │  ├─ 序列化发送: [MsgID=12345, Method=2, Data=42]
+      │  └─ 🔒 阻塞等待...
+
+            ↓ Unix Socket ↓
+
+┌─────────────────────────────────────────┐
+│ 服务器进程 (PID: 1000)                   │
+└─────────────────────────────────────────┘
+
+2. FDBus 后台线程接收
+   ├─ 读取: [MsgID=12345, Method=2, Data=42]
+   ├─ 创建新对象: 0x7f9b2c000200 (服务器堆)
+   │  └─ 引用计数: 1
+   │
+   └─ onInvoke(msg_ref_server)
+      └─ HandleSetInt(msg_ref_server)
+         ├─ 反序列化: value = 42
+         ├─ 业务逻辑: SetTestInt(42) → true
+         └─ msg->reply(msg_ref_server, [true])
+            └─ 发送回复: [MsgID=12345, Reply, Data=true]
+
+            ↓ Unix Socket ↓
+
+┌─────────────────────────────────────────┐
+│ 客户端进程 - 继续                        │
+└─────────────────────────────────────────┘
+
+3. FDBus 后台线程接收回复
+   ├─ 读取: [MsgID=12345, Reply, Data=true]
+   ├─ 通过 MsgID 找到等待的 invoke()
+   ├─ 写入回复数据到 msg_ref
+   └─ 🔓 唤醒阻塞线程
+
+4. InvokeSync() 继续执行
+   ├─ invoke() 返回
+   ├─ 读取回复: reply_data = [true]
+   └─ return true
+      └─ msg_ref 离开作用域，自动 delete
+```
+
+**关键理解**：
+
+1. **两个独立的 msg_ref**
+   - 客户端和服务器各有一个 msg_ref 对象（不同内存地址）
+   - 通过**消息ID**关联，不是同一个对象
+
+2. **消息ID的作用**
+   - FDBus 为每个请求分配唯一ID
+   - 服务器回复时携带相同ID
+   - 客户端通过ID找到对应的阻塞线程并唤醒
+
+3. **智能指针保证内存安全**
+   - 离开作用域自动释放
+   - 跨线程传递安全（原子引用计数）
+   - 无需手动 delete
+
+### 广播机制 vs 同步调用
+
+| 特性 | 同步调用 (invoke) | 广播 (broadcast) |
+|------|------------------|------------------|
+| **方向** | 客户端 → 服务器 → 客户端 | 服务器 → 所有订阅的客户端 |
+| **阻塞** | 客户端阻塞等待回复 | 异步，不阻塞 |
+| **回复** | 必须调用 `msg->reply()` | 无需回复 |
+| **接收方** | 单个请求客户端 | 所有订阅该事件的客户端 |
+| **触发** | 客户端主动调用 | 服务器数据变化时触发 |
+| **实现** | `invoke()` + `onInvoke()` | `broadcast()` + `onBroadcast()` |
+
 ## �📊 实现细节
 
 ### DataStorage（数据存储层）
