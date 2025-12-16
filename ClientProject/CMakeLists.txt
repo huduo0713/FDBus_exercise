@@ -34,6 +34,18 @@ link_directories(${FDBUS_LIB_DIR})
 # 查找依赖库
 find_package(glog REQUIRED)
 
-# TODO: 收集源文件
-# TODO: 创建 client 可执行文件
-# TODO: 链接 libtraining.so 和 fdbus
+# 收集源文件
+file(GLOB CLIENT_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/LogUtil.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestClient.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestListenerImpl.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/ClientMain.cpp
+)
+
+# 创建 client 可执行文件
+add_executable(client ${CLIENT_SOURCES})
+target_link_libraries(client
+    fdbus
+    glog::glog
+    pthread
+)

@@ -1,0 +1,342 @@
+#include "TestClient.h"
+#include "LogUtil.h"
+#include <glog/logging.h>
+#include <fdbus/CFdbMessage.h>
+#include <cstring>  // for std::memcpy
+#include <unistd.h>  // for usleep
+
+using namespace ipc::fdbus;
+
+TestClient::TestClient(const char* name, CBaseWorker* worker)
+    : CBaseClient(name, worker)
+    , m_listener(nullptr) {
+    LOG(INFO) << "[TestClient] Client created with name: " << name;
+}
+
+TestClient::~TestClient() {
+    LOG(INFO) << "[TestClient] Client destroyed";
+}
+
+void TestClient::SetListener(ITestListener* listener) {
+    m_listener = listener;
+    LOG(INFO) << "[TestClient] Listener set";
+}
+
+// ==================== Set 方法实现 ====================
+
+bool TestClient::SetTestBool(bool param) {
+    LOG(INFO) << "[TestClient] SetTestBool called with value: " << (param ? "true" : "false");
+    
+    CFdbSimpleSerializer serializer;
+    serializer << static_cast<uint8_t>(param);  // bool → uint8_t
+    
+    CFdbSimpleDeserializer reply_data;
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_SET_BOOL), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] SetTestBool failed";
+        return false;
+    }
+    
+    uint8_t result_byte;
+    reply_data >> result_byte;
+    bool result = static_cast<bool>(result_byte);
+    
+    LOG(INFO) << "[TestClient] SetTestBool returns: " << (result ? "true" : "false");
+    return result;
+}
+
+bool TestClient::SetTestInt(int param) {
+    LOG(INFO) << "[TestClient] SetTestInt called with value: " << param;
+    
+    CFdbSimpleSerializer serializer;
+    serializer << static_cast<int32_t>(param);
+    
+    CFdbSimpleDeserializer reply_data;
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_SET_INT), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] SetTestInt failed";
+        return false;
+    }
+    
+    uint8_t result_byte;
+    reply_data >> result_byte;
+    bool result = static_cast<bool>(result_byte);
+    
+    LOG(INFO) << "[TestClient] SetTestInt returns: " << (result ? "true" : "false");
+    return result;
+}
+
+bool TestClient::SetTestDouble(double param) {
+    LOG(INFO) << "[TestClient] SetTestDouble called with value: " << param;
+    
+    // double → uint64_t (使用 memcpy)
+    uint64_t value_bits;
+    std::memcpy(&value_bits, &param, sizeof(double));
+    
+    CFdbSimpleSerializer serializer;
+    serializer << value_bits;
+    
+    CFdbSimpleDeserializer reply_data;
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_SET_DOUBLE), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] SetTestDouble failed";
+        return false;
+    }
+    
+    uint8_t result_byte;
+    reply_data >> result_byte;
+    bool result = static_cast<bool>(result_byte);
+    
+    LOG(INFO) << "[TestClient] SetTestDouble returns: " << (result ? "true" : "false");
+    return result;
+}
+
+bool TestClient::SetTestString(const std::string& param) {
+    LOG(INFO) << "[TestClient] SetTestString called with value: \"" << param << "\"";
+    
+    CFdbSimpleSerializer serializer;
+    serializer << param;
+    
+    CFdbSimpleDeserializer reply_data;
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_SET_STRING), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] SetTestString failed";
+        return false;
+    }
+    
+    uint8_t result_byte;
+    reply_data >> result_byte;
+    bool result = static_cast<bool>(result_byte);
+    
+    LOG(INFO) << "[TestClient] SetTestString returns: " << (result ? "true" : "false");
+    return result;
+}
+
+bool TestClient::SetTestInfo(const TestInfo& param) {
+    LOG(INFO) << "[TestClient] SetTestInfo called";
+    
+    // 序列化 TestInfo（bool 和 double 需要转换）
+    uint64_t double_bits;
+    std::memcpy(&double_bits, &param.double_param, sizeof(double));
+    
+    CFdbSimpleSerializer serializer;
+    serializer << static_cast<uint8_t>(param.bool_param)  // bool → uint8_t
+               << param.int_param
+               << double_bits                             // double → uint64_t
+               << param.string_param;
+    
+    CFdbSimpleDeserializer reply_data;
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_SET_INFO), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] SetTestInfo failed";
+        return false;
+    }
+    
+    uint8_t result_byte;
+    reply_data >> result_byte;
+    bool result = static_cast<bool>(result_byte);
+    
+    LOG(INFO) << "[TestClient] SetTestInfo returns: " << (result ? "true" : "false");
+    return result;
+}
+
+// ==================== Get 方法实现 ====================
+
+bool TestClient::GetTestBool(bool& result) {
+    LOG(INFO) << "[TestClient] GetTestBool called";
+    
+    CFdbSimpleSerializer serializer;  // 无参数
+    CFdbSimpleDeserializer reply_data;
+    
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_BOOL), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] GetTestBool failed";
+        return false;
+    }
+    
+    uint8_t value_byte;
+    reply_data >> value_byte;
+    result = static_cast<bool>(value_byte);
+    
+    LOG(INFO) << "[TestClient] GetTestBool returns: " << (result ? "true" : "false");
+    return true;
+}
+
+bool TestClient::GetTestInt(int& result) {
+    LOG(INFO) << "[TestClient] GetTestInt called";
+    
+    CFdbSimpleSerializer serializer;
+    CFdbSimpleDeserializer reply_data;
+    
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_INT), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] GetTestInt failed";
+        return false;
+    }
+    
+    int32_t value;
+    reply_data >> value;
+    result = value;
+    
+    LOG(INFO) << "[TestClient] GetTestInt returns: " << result;
+    return true;
+}
+
+bool TestClient::GetTestDouble(double& result) {
+    LOG(INFO) << "[TestClient] GetTestDouble called";
+    
+    CFdbSimpleSerializer serializer;
+    CFdbSimpleDeserializer reply_data;
+    
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_DOUBLE), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] GetTestDouble failed";
+        return false;
+    }
+    
+    uint64_t value_bits;
+    reply_data >> value_bits;
+    std::memcpy(&result, &value_bits, sizeof(double));
+    
+    LOG(INFO) << "[TestClient] GetTestDouble returns: " << result;
+    return true;
+}
+
+bool TestClient::GetTestString(std::string& result) {
+    LOG(INFO) << "[TestClient] GetTestString called";
+    
+    CFdbSimpleSerializer serializer;
+    CFdbSimpleDeserializer reply_data;
+    
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_STRING), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] GetTestString failed";
+        return false;
+    }
+    
+    reply_data >> result;
+    
+    LOG(INFO) << "[TestClient] GetTestString returns: \"" << result << "\"";
+    return true;
+}
+
+bool TestClient::GetTestInfo(TestInfo& result) {
+    LOG(INFO) << "[TestClient] GetTestInfo called";
+    
+    CFdbSimpleSerializer serializer;
+    CFdbSimpleDeserializer reply_data;
+    
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_INFO), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] GetTestInfo failed";
+        return false;
+    }
+    
+    uint8_t bool_byte;
+    uint64_t double_bits;
+    reply_data >> bool_byte >> result.int_param >> double_bits >> result.string_param;
+    result.bool_param = static_cast<bool>(bool_byte);
+    std::memcpy(&result.double_param, &double_bits, sizeof(double));
+    
+    LOG(INFO) << "[TestClient] GetTestInfo returns TestInfo";
+    return true;
+}
+
+// ==================== 订阅与广播处理 ====================
+
+void TestClient::SubscribeEvents() {
+    LOG(INFO) << "[TestClient] Subscribing to all events";
+    
+    // 订阅所有广播事件
+    CFdbMsgSubscribeList subscribe_list;
+    addNotifyItem(subscribe_list, static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_BOOL_CHANGED));
+    addNotifyItem(subscribe_list, static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_INT_CHANGED));
+    addNotifyItem(subscribe_list, static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_DOUBLE_CHANGED));
+    addNotifyItem(subscribe_list, static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_STRING_CHANGED));
+    addNotifyItem(subscribe_list, static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_INFO_CHANGED));
+    
+    subscribe(subscribe_list);
+    LOG(INFO) << "[TestClient] Subscribed to 5 event types";
+}
+
+void TestClient::onBroadcast(CBaseJob::Ptr& msg_ref) {
+    auto msg = castToMessage<CFdbMessage*>(msg_ref);
+    FdbMsgCode_t msg_code = msg->code();
+    
+    LOG(INFO) << "[TestClient] Received broadcast, code: " << msg_code;
+    
+    if (!m_listener) {
+        LOG(WARNING) << "[TestClient] No listener set, ignoring broadcast";
+        return;
+    }
+    
+    CFdbSimpleDeserializer deserializer(msg->getPayloadBuffer(), msg->getPayloadSize());
+    
+    // 根据广播 ID 分发到对应的监听器方法
+    if (msg_code == static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_BOOL_CHANGED)) {
+        uint8_t value_byte;
+        deserializer >> value_byte;
+        bool value = static_cast<bool>(value_byte);
+        m_listener->OnTestBoolChanged(value);
+    }
+    else if (msg_code == static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_INT_CHANGED)) {
+        int32_t value;
+        deserializer >> value;
+        m_listener->OnTestIntChanged(value);
+    }
+    else if (msg_code == static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_DOUBLE_CHANGED)) {
+        uint64_t value_bits;
+        deserializer >> value_bits;
+        double value;
+        std::memcpy(&value, &value_bits, sizeof(double));
+        m_listener->OnTestDoubleChanged(value);
+    }
+    else if (msg_code == static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_STRING_CHANGED)) {
+        std::string value;
+        deserializer >> value;
+        m_listener->OnTestStringChanged(value);
+    }
+    else if (msg_code == static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_INFO_CHANGED)) {
+        TestInfo value;
+        uint8_t bool_byte;
+        uint64_t double_bits;
+        deserializer >> bool_byte >> value.int_param >> double_bits >> value.string_param;
+        value.bool_param = static_cast<bool>(bool_byte);
+        std::memcpy(&value.double_param, &double_bits, sizeof(double));
+        m_listener->OnTestInfoChanged(value);
+    }
+    else {
+        LOG(WARNING) << "[TestClient] Unknown broadcast code: " << msg_code;
+    }
+}
+
+// ==================== 私有辅助方法 ====================
+
+bool TestClient::InvokeSync(FdbMsgCode_t method_id, 
+                           CFdbSimpleSerializer& serializer,
+                           CFdbSimpleDeserializer& reply_data) {
+    // 创建同步调用回调（lambda）
+    bool success = false;
+    bool replied = false;
+    
+    auto callback = [&](CBaseJob::Ptr& msg_ref, CFdbBaseObject* obj) {
+        auto msg = castToMessage<CFdbMessage*>(msg_ref);
+        if (!msg->isError()) {
+            // 解析回复数据
+            reply_data.reset(msg->getPayloadBuffer(), msg->getPayloadSize());
+            success = true;
+        } else {
+            LOG(ERROR) << "[TestClient] Method " << method_id << " returned error";
+            success = false;
+        }
+        replied = true;
+    };
+    
+    // 发送请求（超时 5000ms）
+    if (!invoke(method_id, callback, serializer.buffer(), serializer.bufferSize(), nullptr, 5000)) {
+        LOG(ERROR) << "[TestClient] invoke() failed for method: " << method_id;
+        return false;
+    }
+    
+    // 等待回复（简单的轮询，最多等待 5 秒）
+    for (int i = 0; i < 50 && !replied; ++i) {
+        usleep(100000);  // 100ms
+    }
+    
+    if (!replied) {
+        LOG(ERROR) << "[TestClient] Method " << method_id << " timeout";
+        return false;
+    }
+    
+    return success;
+}
