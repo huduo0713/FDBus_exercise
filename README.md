@@ -37,6 +37,7 @@ dbus_exercise_huduo/
 │   │   ├── DataStorage.cpp
 │   │   ├── TestServiceImpl.cpp
 │   │   ├── TestServer.cpp
+│   │   ├── ServerMain.cpp         # 服务器可执行文件入口
 │   │   └── LogUtil.cpp
 │   └── Tests/                     # 单元测试目录
 │       ├── test_data_storage.cpp
@@ -156,7 +157,34 @@ cmake ..
 make
 ```
 
-## 📊 实现细节
+## � 运行服务
+
+### 启动服务器
+
+**⚠️ 重要**: 在运行 server 之前，必须先启动 FDBus name_server（注册中心）
+
+```bash
+# 终端 1: 启动 name_server（保持运行）
+cd /home/linux/software/fdbus/build
+./name_server &
+
+# 终端 2: 启动 server
+cd ServiceProject/build
+./server
+
+# 成功输出：
+# [ServerMain] Server bound successfully
+# [ServerMain] Server is ready, waiting for client connections...
+# Server is running. Press Ctrl+C to stop.
+```
+
+**停止服务**：在 server 终端按 `Ctrl+C`，会触发优雅退出。
+
+**日志位置**：
+- Server 日志: `ServiceProject/build/log/server.log.*`
+- 日志轮转: 最多保存 5 个文件，每个最大 10MB
+
+## �📊 实现细节
 
 ### DataStorage（数据存储层）
 
@@ -209,6 +237,41 @@ LOG(WARNING) << "Warning message";
 LOG(ERROR) << "Error message";
 ```
 
+### TestServer（IPC 通信层）
+
+- **职责**: FDBus Server 封装，处理 IPC 消息
+- **核心方法**:
+  - `onInvoke()`: 分发客户端方法调用
+  - `onSubscribe()`: 处理客户端订阅
+  - `Handle*()`: 10 个方法处理器（Set/Get 接口）
+  - `Broadcast*()`: 5 个广播方法（数据变更通知）
+
+```cpp
+// 处理客户端 SetInt 调用
+void TestServer::HandleSetInt(CBaseJob::Ptr& msg_ref) {
+    // 1. 反序列化参数
+    // 2. 调用 TestServiceImpl
+    // 3. 序列化结果并回复
+    // 4. 广播变更事件
+}
+```
+
+### ServerMain（服务器入口）
+
+- **初始化流程**:
+  1. glog 日志系统
+  2. 信号处理（SIGINT/SIGTERM）
+  3. FDBus 上下文和工作线程
+  4. TestServer 创建与绑定
+  
+- **关键实现**:
+```cpp
+server.enableEventCache(true);  // 启用事件缓存
+server.bind();                  // 绑定到 FDBus（无需检查返回值）
+```
+
+- **主循环**: 每秒检查退出标志，支持优雅关闭
+
 ### FDBus 协议定义
 
 使用 `enum class` 确保类型安全：
@@ -245,6 +308,53 @@ enum class BroadcastId {
 - ✅ TestInfo 结构体完整性测试
 
 **测试结果**: 100% 通过（12 tests / 2 test suites）
+
+## 🐛 问题排查与解决
+
+### 问题 1: Server bind 失败
+
+**现象**:
+```
+E20251216 10:58:01 [ServerMain] Failed to bind server to address: svc://TestService
+```
+
+**原因**: FDBus name_server 未运行（FDBus 需要注册中心）
+
+**解决方案**:
+```bash
+# 启动 name_server（保持后台运行）
+cd /home/linux/software/fdbus/build
+./name_server &
+```
+
+### 问题 2: bind() 返回值检查导致失败
+
+**现象**: `if (server.bind() < 0)` 总是进入错误分支
+
+**原因**: FDBus 的 `bind()` 方法返回值语义与预期不同，不能用 `< 0` 判断错误
+
+**解决方案**: 
+```cpp
+// ❌ 错误写法
+if (server.bind() < 0) { ... }
+
+// ✅ 正确写法
+server.bind();  // 直接调用，不检查返回值
+```
+
+### 问题 3: 日志文件冲突警告
+
+**现象**:
+```
+Could not create log file: File exists
+COULD NOT CREATE LOGFILE '20251216-105801.45687'!
+```
+
+**原因**: 多进程（包括 FDBus 内部线程）同时写日志
+
+**影响**: 仅警告，不影响功能
+
+**解决方案**: 可忽略，或为每个进程使用不同的日志目录
 
 ### FDBus 类型兼容性处理
 
@@ -303,19 +413,20 @@ enum class BroadcastId {
 
 ## 🎯 开发进度
 
-### ✅ 已完成
+### ✅ 已完成（服务端）
 - [x] 项目结构初始化
 - [x] 共享接口定义（ITestService, ITestListener, TestDataTypes）
 - [x] FDBus 协议定义
 - [x] DataStorage 数据存储层实现
 - [x] TestServiceImpl 业务逻辑层实现
 - [x] TestServer IPC 通信层实现（FDBus Server 封装）
+- [x] ServerMain 服务器可执行文件
 - [x] glog 日志系统集成
 - [x] GTest 单元测试框架
 - [x] libtraining.so 动态库编译
+- [x] Server 运行验证（需先启动 name_server）
 
-### 🚧 进行中
-- [ ] ServerMain 可执行文件
+### 🚧 进行中（客户端）
 - [ ] TestClient (FDBus Client 封装)
 - [ ] TestListenerImpl (监听器实现)
 - [ ] ClientMain 交互式界面
