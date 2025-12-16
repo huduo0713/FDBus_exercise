@@ -305,38 +305,25 @@ void TestClient::onBroadcast(CBaseJob::Ptr& msg_ref) {
 bool TestClient::InvokeSync(FdbMsgCode_t method_id, 
                            CFdbSimpleSerializer& serializer,
                            CFdbSimpleDeserializer& reply_data) {
-    // 创建同步调用回调（lambda）
-    bool success = false;
-    bool replied = false;
+    // FDBus 同步调用方式：创建 CBaseMessage 对象并保持引用
+    CBaseJob::Ptr msg_ref(new CFdbMessage(method_id));
     
-    auto callback = [&](CBaseJob::Ptr& msg_ref, CFdbBaseObject* obj) {
-        auto msg = castToMessage<CFdbMessage*>(msg_ref);
-        if (!msg->isError()) {
-            // 解析回复数据
-            reply_data.reset(msg->getPayloadBuffer(), msg->getPayloadSize());
-            success = true;
-        } else {
-            LOG(ERROR) << "[TestClient] Method " << method_id << " returned error";
-            success = false;
-        }
-        replied = true;
-    };
+    // 调用 invoke，会阻塞直到收到回复
+    invoke(msg_ref, serializer.buffer(), serializer.bufferSize());
     
-    // 发送请求（超时 5000ms）
-    if (!invoke(method_id, callback, serializer.buffer(), serializer.bufferSize(), nullptr, 5000)) {
-        LOG(ERROR) << "[TestClient] invoke() failed for method: " << method_id;
+    // 检查回复状态
+    auto msg = castToMessage<CFdbMessage*>(msg_ref);
+    if (msg->isStatus()) {
+        // 收到错误状态
+        int32_t error_code;
+        std::string reason;
+        msg->decodeStatus(error_code, reason);
+        LOG(ERROR) << "[TestClient] Method " << method_id << " failed - code: " 
+                   << error_code << ", reason: " << reason;
         return false;
     }
     
-    // 等待回复（简单的轮询，最多等待 5 秒）
-    for (int i = 0; i < 50 && !replied; ++i) {
-        usleep(100000);  // 100ms
-    }
-    
-    if (!replied) {
-        LOG(ERROR) << "[TestClient] Method " << method_id << " timeout";
-        return false;
-    }
-    
-    return success;
+    // 解析回复数据
+    reply_data.reset(msg->getPayloadBuffer(), msg->getPayloadSize());
+    return true;
 }

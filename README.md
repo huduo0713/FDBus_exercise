@@ -44,14 +44,19 @@ dbus_exercise_huduo/
 │       └── test_service_impl.cpp
 └── ClientProject/                 # 客户端工程
     ├── CMakeLists.txt
-    ├── Include/                   # 头文件目录（共享接口文件）
-    │   ├── ITestService.h
-    │   ├── ITestListener.h
-    │   ├── TestDataTypes.h
-    │   ├── FDBusProtocol.h
-    │   └── LogUtil.h
+    ├── Include/                   # 头文件目录
+    │   ├── ITestService.h         # 共享：服务接口定义
+    │   ├── ITestListener.h        # 共享：监听器接口定义
+    │   ├── TestDataTypes.h        # 共享：数据结构定义
+    │   ├── FDBusProtocol.h        # 共享：协议定义
+    │   ├── TestClient.h           # FDBus Client 封装类
+    │   ├── TestListenerImpl.h     # ITestListener 实现类
+    │   └── LogUtil.h              # 共享：日志工具类
     └── Sources/                   # 源文件目录
-        └── LogUtil.cpp
+        ├── TestClient.cpp         # Client IPC 通信实现
+        ├── TestListenerImpl.cpp   # 事件监听器实现
+        ├── ClientMain.cpp         # 客户端主程序（交互式菜单）
+        └── LogUtil.cpp            # 日志工具实现
 ```
 
 ## 🔧 核心功能
@@ -178,11 +183,77 @@ cd ServiceProject/build
 # Server is running. Press Ctrl+C to stop.
 ```
 
-**停止服务**：在 server 终端按 `Ctrl+C`，会触发优雅退出。
+### 启动客户端
 
-**日志位置**：
-- Server 日志: `ServiceProject/build/log/server.log.*`
-- 日志轮转: 最多保存 5 个文件，每个最大 10MB
+**前提**: name_server 和 server 已经在运行
+
+```bash
+# 终端 3: 启动 client
+cd ClientProject/build
+./client
+
+# 成功输出：
+# Waiting for connection to server...
+# ✅ Connected to server!
+# 📢 Event notifications will appear automatically when data changes.
+#
+# ========== Test Client Menu ==========
+# Set Operations:
+#   1. Set Bool
+#   2. Set Int
+#   ...
+# Get Operations:
+#   6. Get Bool
+#   7. Get Int
+#   ...
+# Other:
+#   0. Exit
+```
+
+### 使用示例
+
+#### Set 操作（修改数据并自动接收广播）
+```
+Enter choice: 2
+Enter int value: 42
+Result: ✅ Success
+
+[📢 Event] Int Changed: 42    ← 立即收到广播通知
+```
+
+#### Get 操作（查询数据）
+```
+Enter choice: 7
+✅ Int value: 42
+```
+
+#### Set TestInfo（复合对象）
+```
+Enter choice: 5
+Enter bool value (0/1): 1
+Enter int value: 123
+Enter double value: 3.14
+Enter string value: Hello World
+Result: ✅ Success
+
+[📢 Event] TestInfo Changed:
+  - bool_param: true
+  - int_param: 123
+  - double_param: 3.14
+  - string_param: "Hello World"
+```
+
+### 停止服务
+
+- **Client**: 选择菜单 `0` 退出，或按 `Ctrl+C`
+- **Server**: 按 `Ctrl+C`，会触发优雅退出（自动清理 FDBus 资源并正常退出）
+- **name_server**: `pkill name_server` 或 `fg` 然后 `Ctrl+C`
+
+### 日志位置
+
+- **Server 日志**: `ServiceProject/build/log/server.log.*`
+- **Client 日志**: `ClientProject/build/log/client.log.*`
+- **日志轮转**: 最多保存 5 个文件，每个最大 10MB
 
 ## �📊 实现细节
 
@@ -256,6 +327,42 @@ void TestServer::HandleSetInt(CBaseJob::Ptr& msg_ref) {
 }
 ```
 
+### TestClient（客户端 IPC 层）
+
+- **职责**: FDBus Client 封装，调用服务端方法和接收广播
+- **核心方法**:
+  - `SetTestXXX()` / `GetTestXXX()`: 10 个方法调用接口
+  - `InvokeSync()`: 同步调用实现（使用 lambda 回调 + 轮询）
+  - `onBroadcast()`: 处理服务端广播，分发到 ITestListener
+  - `SubscribeEvents()`: 订阅所有 5 种事件类型
+
+```cpp
+// 同步调用实现（FDBus 无直接同步 API）
+bool TestClient::InvokeSync(...) {
+    auto callback = [&](CBaseJob::Ptr& msg_ref, ...) {
+        // 解析回复数据
+        replied = true;
+    };
+    invoke(method_id, callback, ...);
+    // 轮询等待回复（最多 5 秒）
+    for (int i = 0; i < 50 && !replied; ++i) {
+        usleep(100000);
+    }
+}
+```
+
+### TestListenerImpl（事件监听器）
+
+- **职责**: 实现 ITestListener 接口，处理服务端广播事件
+- **输出**: 打印到控制台（带 📢 emoji）+ 记录到 glog
+
+```cpp
+void TestListenerImpl::OnTestIntChanged(int param) {
+    std::cout << "\n[📢 Event] Int Changed: " << param << std::endl;
+    LOG(INFO) << "[TestListenerImpl] OnTestIntChanged: " << param;
+}
+```
+
 ### ServerMain（服务器入口）
 
 - **初始化流程**:
@@ -271,6 +378,118 @@ server.bind();                  // 绑定到 FDBus（无需检查返回值）
 ```
 
 - **主循环**: 每秒检查退出标志，支持优雅关闭
+
+### ClientMain（客户端入口）
+
+- **初始化流程**:
+  1. glog 日志系统
+  2. FDBus 上下文和工作线程
+  3. 创建 TestClient 和 TestListenerImpl
+  4. 连接到服务器并订阅事件
+  
+- **交互界面**:
+  - 菜单驱动（1-5: Set 操作，6-10: Get 操作）
+  - 实时显示事件通知
+  - 输入验证和错误处理
+  
+```cpp
+// 主循环
+while (running) {
+    ShowMenu();
+    int choice;
+    std::cin >> choice;
+    switch (choice) {
+        case 2:  // Set Int
+            int value;
+            std::cin >> value;
+            client.SetTestInt(value);
+            break;
+        // ...
+    }
+}
+```
+
+### TestClient（FDBus 客户端封装）
+
+- **核心功能**:
+  - 同步方法调用（Set/Get 10 个方法）
+  - 事件订阅与分发
+  - 类型安全的序列化/反序列化
+  
+- **关键实现 - 同步调用**:
+```cpp
+// 使用 lambda + 轮询实现同步语义
+bool TestClient::InvokeSync(MethodId methodId, 
+                           CFdbMessage &msg, 
+                           int timeout_ms) {
+    bool completed = false;
+    bool result = false;
+    
+    // 发起异步调用，回调中设置完成标志
+    invoke(static_cast<FdbMsgCode_t>(methodId), msg, 
+        [&](CBaseJob::Ptr &job, CFdbMessage *reply) {
+            if (reply->isStatus()) {
+                LOG(ERROR) << "[TestClient] Invoke failed";
+                result = false;
+            } else {
+                result = true;
+            }
+            completed = true;
+        });
+    
+    // 轮询等待回调完成（超时 5 秒）
+    auto start_time = std::chrono::steady_clock::now();
+    while (!completed) {
+        if (std::chrono::steady_clock::now() - start_time 
+            > std::chrono::milliseconds(timeout_ms)) {
+            return false;  // 超时
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    
+    return result;
+}
+```
+
+- **关键实现 - 事件分发**:
+```cpp
+void TestClient::onBroadcast(CBaseJob::Ptr &job, 
+                            CBaseMessage *msg) {
+    auto fdb_msg = castToMessage<CFdbMessage *>(msg);
+    auto broadcast_id = static_cast<BroadcastId>(msg->code());
+    
+    CFdbSimpleDeserializer deserializer(fdb_msg);
+    
+    switch (broadcast_id) {
+        case BroadcastId::BROADCAST_INT_CHANGED: {
+            int value;
+            deserializer >> value;
+            if (listener_) {
+                listener_->OnTestIntChanged(value);
+            }
+            break;
+        }
+        // ...
+    }
+}
+```
+
+### TestListenerImpl（事件监听实现）
+
+- **功能**: 实现 ITestListener 接口，处理服务器广播的事件
+  
+- **输出格式**: 
+  - 控制台输出（带 emoji 提示）
+  - glog 日志记录
+  
+```cpp
+void TestListenerImpl::OnTestIntChanged(int value) {
+    std::cout << "🔔 [Event] TestInt Changed: " << value 
+              << std::endl;
+    LOG(INFO) << "[TestListenerImpl] OnTestIntChanged: " 
+              << value;
+}
+```
 
 ### FDBus 协议定义
 
@@ -356,6 +575,155 @@ COULD NOT CREATE LOGFILE '20251216-105801.45687'!
 
 **解决方案**: 可忽略，或为每个进程使用不同的日志目录
 
+### 问题 4: Server/Client 无法正常退出
+
+**现象**:
+```bash
+# Server: 按 Ctrl+C 后程序挂起
+^CReceived signal 2, shutting down...
+[ServerMain] Stopping server...
+^C^C  # 需要多次 Ctrl+C 或 kill -9
+
+# Client: 选择 0 退出后程序挂起
+Enter choice: 0
+Exiting...
+[ClientMain] Disconnecting from server...
+# 程序未退出
+```
+
+**原因**: 
+- FDBus 的 worker 线程和 FDB_CONTEXT 未被正确清理
+- 只调用 `unbind()`/`disconnect()` 无法停止底层线程
+- 进程被 FDBus 线程阻塞，无法正常退出
+
+**解决方案**:
+在退出流程中依次清理所有 FDBus 资源：
+
+```cpp
+// Server 退出流程
+server.unbind();                // 1. 解绑服务
+worker.flush();                 // 2. 刷新 worker 任务队列
+worker.exit();                  // 3. 停止 worker 线程
+FDB_CONTEXT->destroy();         // 4. 销毁 FDBus 上下文
+
+// Client 退出流程
+client.disconnect();            // 1. 断开连接
+worker.flush();                 // 2. 刷新 worker 任务队列
+worker.exit();                  // 3. 停止 worker 线程
+FDB_CONTEXT->destroy();         // 4. 销毁 FDBus 上下文
+```
+
+### 问题 5: 客户端/服务器无法通信
+
+**现象**:
+```
+E20251216 11:50:03 [TestClient] Method 10 timeout
+E20251216 11:50:03 [TestClient] GetTestBool failed
+❌ Failed to get bool value
+```
+
+**原因**: 
+- Server 使用 `server.bind()` 没有指定 URL
+- Client 使用 `client.connect("TestService")` 只传递服务名
+- FDBus 无法正确路由请求到服务器
+
+**解决方案**:
+Server 和 Client 都必须使用 `svc://` 协议的完整 URL：
+
+```cpp
+// Server (ServerMain.cpp)
+std::string server_url = std::string(FDB_URL_SVC) + "TestService";
+server.bind(server_url.c_str());  // "svc://TestService"
+
+// Client (ClientMain.cpp)
+std::string server_url = std::string(FDB_URL_SVC) + "TestService";
+client.connect(server_url.c_str());  // "svc://TestService"
+```
+
+### 问题 6: GetInt 返回值错误
+
+**现象**:
+```
+Set Int: 10
+Get Int: 16842769  # 完全错误的值
+```
+
+**原因**: 
+TestServer::HandleGetInt 中错误地将 int32_t 强制转换为 uint8_t 进行序列化，导致数据截断
+
+**解决方案**:
+```cpp
+// ❌ 错误写法（只保留最低字节）
+serializer << static_cast<uint8_t>(value);
+
+// ✅ 正确写法（完整的 int32_t）
+serializer << value;
+```
+
+### 问题 7: SetTestInfo 与单个字段不同步
+
+**现象**:
+```
+Set String: "huduo"
+Get String: "huduo"  ✅
+Set TestInfo: {string="hhdd"}
+Get String: "huduo"  ❌ 应该是 "hhdd"
+Get TestInfo: {string="hhdd"}  ✅
+```
+
+**原因**: 
+- DataStorage 有两套独立存储：单个字段（m_bool_value, m_int_value...）和 TestInfo 对象（m_info_value）
+- SetTestInfo 只更新了 m_info_value，没有同步更新单个字段
+
+**解决方案**:
+在 SetTestInfo 中同时更新所有单个字段：
+
+```cpp
+bool TestServiceImpl::SetTestInfo(const TestInfo& param) {
+    DataStorage::GetInstance().SetInfo(param);
+    
+    // 同步更新所有单个字段
+    DataStorage::GetInstance().SetBool(param.bool_param);
+    DataStorage::GetInstance().SetInt(param.int_param);
+    DataStorage::GetInstance().SetDouble(param.double_param);
+    DataStorage::GetInstance().SetString(param.string_param);
+    
+    if (m_info_changed_callback) {
+        m_info_changed_callback(param);
+    }
+    return true;
+}
+```
+
+### 问题 8: 事件缓存机制
+
+**现象**:
+第二个客户端连接时立即收到所有历史事件：
+```
+✅ Connected to server!
+[📢 Event] Bool Changed: true
+[📢 Event] Int Changed: 188
+[📢 Event] Double Changed: 1.89
+[📢 Event] String Changed: "hddd"
+[📢 Event] TestInfo Changed: {...}
+```
+
+**说明**: 
+这是 **正常行为**！Server 启用了事件缓存：
+```cpp
+server.enableEventCache(true);  // 启用事件缓存
+```
+
+**工作原理**:
+- FDBus 自动缓存每个广播事件的最后一次数据
+- 新客户端订阅时，服务器立即推送所有缓存的事件
+- 确保新客户端能同步到当前状态
+
+**优点**:
+- ✅ 新客户端自动同步最新状态
+- ✅ 多客户端场景下保持一致性
+- ✅ 不会错过重要的状态变更
+
 ### FDBus 类型兼容性处理
 
 由于 FDBus CFdbSimpleSerializer 不直接支持某些 C++ 基础类型，采用以下转换策略：
@@ -413,28 +781,36 @@ COULD NOT CREATE LOGFILE '20251216-105801.45687'!
 
 ## 🎯 开发进度
 
-### ✅ 已完成（服务端）
+### ✅ 已完成
+**服务端：**
 - [x] 项目结构初始化
 - [x] 共享接口定义（ITestService, ITestListener, TestDataTypes）
-- [x] FDBus 协议定义
-- [x] DataStorage 数据存储层实现
+- [x] FDBus 协议定义（MethodId, BroadcastId）
+- [x] DataStorage 数据存储层实现（线程安全单例）
 - [x] TestServiceImpl 业务逻辑层实现
 - [x] TestServer IPC 通信层实现（FDBus Server 封装）
-- [x] ServerMain 服务器可执行文件
-- [x] glog 日志系统集成
-- [x] GTest 单元测试框架
+- [x] ServerMain 服务器可执行文件（信号处理、优雅退出）
+- [x] glog 日志系统集成（日志轮转）
+- [x] GTest 单元测试框架（12 tests / 2 suites，100% 通过）
 - [x] libtraining.so 动态库编译
-- [x] Server 运行验证（需先启动 name_server）
 
-### 🚧 进行中（客户端）
-- [ ] TestClient (FDBus Client 封装)
-- [ ] TestListenerImpl (监听器实现)
-- [ ] ClientMain 交互式界面
+**客户端：**
+- [x] TestClient IPC 通信层实现（FDBus Client 封装）
+- [x] TestListenerImpl 事件监听器实现（控制台输出 + 日志）
+- [x] ClientMain 交互式界面（菜单驱动，10 个操作）
+- [x] client 可执行文件编译（929KB）
+
+**端到端验证：**
+- [x] Server 成功启动并绑定
+- [x] Client 成功连接并订阅事件
+- [x] Set/Get 方法调用正常
+- [x] 事件广播接收正常
 
 ### 📅 计划中
 - [ ] 文件传输功能（共享内存 + MD5 校验）
+- [ ] 多客户端并发测试
 - [ ] 性能优化和压力测试
-- [ ] 用户文档完善
+- [ ] 完善错误处理和重连机制
 
 ## 👥 开发者
 

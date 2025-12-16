@@ -63,7 +63,14 @@ bool TestServiceImpl::SetTestString(const std::string& param) {
 bool TestServiceImpl::SetTestInfo(const TestInfo& param) {
     LOG(INFO) << "[TestServiceImpl] SetTestInfo called";
     
+    // 更新 TestInfo 结构
     DataStorage::GetInstance().SetInfo(param);
+    
+    // 同时更新所有单个字段以保持同步
+    DataStorage::GetInstance().SetBool(param.bool_param);
+    DataStorage::GetInstance().SetInt(param.int_param);
+    DataStorage::GetInstance().SetDouble(param.double_param);
+    DataStorage::GetInstance().SetString(param.string_param);
     
     if (m_info_changed_callback) {
         m_info_changed_callback(param);

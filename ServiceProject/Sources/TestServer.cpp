@@ -207,7 +207,7 @@ void TestServer::HandleGetInt(CBaseJob::Ptr& msg_ref) {
     int32_t value = m_service_impl.GetTestInt();
     
     CFdbSimpleSerializer serializer;
-    serializer << static_cast<uint8_t>(value);
+    serializer << value;  // 直接序列化 int32_t
     msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize());
     
     LOG(INFO) << "[TestServer] HandleGetInt returns: " << value;

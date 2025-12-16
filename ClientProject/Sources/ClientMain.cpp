@@ -4,6 +4,7 @@
 #include <glog/logging.h>
 #include <fdbus/CBaseWorker.h>
 #include <fdbus/CFdbContext.h>
+#include <fdbus/common_defs.h>
 #include <iostream>
 #include <string>
 #include <limits>
@@ -53,20 +54,22 @@ int main(int argc, char* argv[]) {
     TestClient client(client_name, &worker);
     client.SetListener(&listener);
     
-    // 连接到服务器
+    // 连接到服务器（使用 svc:// 协议）
     const char* server_name = "TestService";
-    client.connect(server_name);
-    LOG(INFO) << "[ClientMain] Connecting to server: " << server_name;
+    std::string server_url = std::string(FDB_URL_SVC) + server_name;
+    client.connect(server_url.c_str());
+    LOG(INFO) << "[ClientMain] Connecting to server: " << server_url;
     
     // 等待连接建立
     std::cout << "Waiting for connection to server..." << std::endl;
-    sleep(2);
+    sleep(3);
     
-    // 订阅事件
+    // 订阅所有广播事件
     client.SubscribeEvents();
     
     std::cout << "\n✅ Connected to server!" << std::endl;
     std::cout << "📢 Event notifications will appear automatically when data changes." << std::endl;
+    std::cout << "📝 Note: Event messages may appear between menu prompts.\n" << std::endl;
     
     // 主循环：显示菜单并处理用户输入
     bool running = true;
@@ -208,6 +211,16 @@ int main(int argc, char* argv[]) {
     // 清理资源
     LOG(INFO) << "[ClientMain] Disconnecting from server...";
     client.disconnect();
+    LOG(INFO) << "[ClientMain] Client disconnected";
+    
+    // 停止 Worker 线程
+    worker.flush();
+    worker.exit();
+    LOG(INFO) << "[ClientMain] Worker thread stopped";
+    
+    // 停止 FDBus 上下文
+    FDB_CONTEXT->destroy();
+    LOG(INFO) << "[ClientMain] FDBus context destroyed";
     
     LOG(INFO) << "[ClientMain] ========== Client Stopped ==========";
     google::ShutdownGoogleLogging();
