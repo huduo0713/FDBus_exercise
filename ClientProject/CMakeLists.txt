@@ -23,11 +23,17 @@ message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 # 包含目录
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Include)
 
+# FDBus 库配置
+set(FDBUS_ROOT "/home/linux/software/fdbus")
+set(FDBUS_INCLUDE_DIR "${FDBUS_ROOT}/public")
+set(FDBUS_LIB_DIR "${FDBUS_ROOT}/build")
+
+include_directories(${FDBUS_INCLUDE_DIR})
+link_directories(${FDBUS_LIB_DIR})
+
 # 查找依赖库
 find_package(glog REQUIRED)
 
-# 源文件和目标的添加将在后续开发阶段完成
-# TODO: 添加源文件
+# TODO: 收集源文件
 # TODO: 创建 client 可执行文件
-# TODO: 链接 libtraining.so 动态库
-# TODO: 链接 glog 库
+# TODO: 链接 libtraining.so 和 fdbus

@@ -23,11 +23,30 @@ message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 # 包含目录
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Include)
 
+# FDBus 库配置
+set(FDBUS_ROOT "/home/linux/software/fdbus")
+set(FDBUS_INCLUDE_DIR "${FDBUS_ROOT}/public")
+set(FDBUS_LIB_DIR "${FDBUS_ROOT}/build")
+
+include_directories(${FDBUS_INCLUDE_DIR})
+link_directories(${FDBUS_LIB_DIR})
+
 # 查找依赖库
 find_package(glog REQUIRED)
 
-# 源文件和目标的添加将在后续开发阶段完成
-# TODO: 添加源文件
-# TODO: 创建 server 可执行文件
-# TODO: 创建 libtraining.so 动态库
-# TODO: 链接 glog 库
+# 收集源文件
+file(GLOB SERVICE_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/DataStorage.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestServiceImpl.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/LogUtil.cpp
+)
+
+# 创建 libtraining.so 动态库
+add_library(training SHARED ${SERVICE_SOURCES})
+target_link_libraries(training
+    fdbus
+    glog::glog
+    pthread
+)
+
+# TODO: 创建 server 可执行文件（添加 ServerMain.cpp 后）

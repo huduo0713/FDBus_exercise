@@ -72,31 +72,31 @@ bool TestServiceImpl::SetTestInfo(const TestInfo& param) {
     return true;
 }
 
-bool TestServiceImpl::GetTestBool() {
+bool TestServiceImpl::GetTestBool() const {
     bool value = DataStorage::GetInstance().GetBool();
     LOG(INFO) << "[TestServiceImpl] GetTestBool returns: " << (value ? "true" : "false");
     return value;
 }
 
-int TestServiceImpl::GetTestInt() {
+int TestServiceImpl::GetTestInt() const {
     int value = DataStorage::GetInstance().GetInt();
     LOG(INFO) << "[TestServiceImpl] GetTestInt returns: " << value;
     return value;
 }
 
-double TestServiceImpl::GetTestDouble() {
+double TestServiceImpl::GetTestDouble() const {
     double value = DataStorage::GetInstance().GetDouble();
     LOG(INFO) << "[TestServiceImpl] GetTestDouble returns: " << value;
     return value;
 }
 
-std::string TestServiceImpl::GetTestString() {
+std::string TestServiceImpl::GetTestString() const {
     std::string value = DataStorage::GetInstance().GetString();
     LOG(INFO) << "[TestServiceImpl] GetTestString returns: \"" << value << "\"";
     return value;
 }
 
-TestInfo TestServiceImpl::GetTestInfo() {
+TestInfo TestServiceImpl::GetTestInfo() const {
     TestInfo value = DataStorage::GetInstance().GetInfo();
     LOG(INFO) << "[TestServiceImpl] GetTestInfo returns TestInfo";
     return value;
