@@ -49,4 +49,34 @@ target_link_libraries(training
     pthread
 )
 
+# ==================== 测试配置 ====================
+# 启用测试
+enable_testing()
+
+# 查找 GTest 库
+find_package(GTest REQUIRED)
+include_directories(${GTEST_INCLUDE_DIRS})
+
+# 测试：DataStorage
+add_executable(test_data_storage Tests/test_data_storage.cpp)
+target_link_libraries(test_data_storage
+    training
+    GTest::GTest
+    GTest::Main
+    glog::glog
+    pthread
+)
+add_test(NAME DataStorageTest COMMAND test_data_storage)
+
+# 测试：TestServiceImpl
+add_executable(test_service_impl Tests/test_service_impl.cpp)
+target_link_libraries(test_service_impl
+    training
+    GTest::GTest
+    GTest::Main
+    glog::glog
+    pthread
+)
+add_test(NAME TestServiceImplTest COMMAND test_service_impl)
+
 # TODO: 创建 server 可执行文件（添加 ServerMain.cpp 后）
