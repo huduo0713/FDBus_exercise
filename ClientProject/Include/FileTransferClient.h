@@ -7,6 +7,9 @@
 #include "TransferJournal.h"
 #include "ProgressBar.h"
 
+// 前向声明（全局命名空间的 TestClient）
+class TestClient;
+
 namespace ipc {
 namespace fdbus {
 
@@ -24,12 +27,16 @@ class FileTransferClient {
 public:
     /**
      * @brief 构造函数
+     * @param client FDBus 客户端指针（用于 IPC 调用）
      * @param shm_name 共享内存名称
      * @param chunk_size 块大小（字节）
+     * @param batch_size 每批传输的块数
      * @param journal_file 传输日志文件路径
      */
-    FileTransferClient(const std::string& shm_name,
+    FileTransferClient(TestClient* client,
+                      const std::string& shm_name,
                       size_t chunk_size,
+                      size_t batch_size,
                       const std::string& journal_file);
     
     /**
@@ -64,13 +71,6 @@ public:
     bool ResumeTransfer(const std::string& session_id);
 
 private:
-    std::string m_shm_name;           ///< 共享内存名称
-    size_t m_chunk_size;              ///< 块大小
-    SharedMemory m_shared_memory;     ///< 共享内存对象
-    TransferJournal m_journal;        ///< 传输日志
-    bool m_is_transferring;           ///< 是否正在传输
-    std::string m_current_session_id; ///< 当前会话 ID
-    
     /**
      * @brief 读取文件到内存
      * @param file_path 文件路径
@@ -83,7 +83,7 @@ private:
                  size_t& size);
     
     /**
-     * @brief 发送文件块
+     * @brief 发送文件块（使用当前会话信息）
      * @param chunk_index 块索引
      * @param data 块数据
      * @param size 块大小
@@ -99,6 +99,22 @@ private:
      * @return 文件名
      */
     static std::string GetFileName(const std::string& file_path);
+
+    // 成员变量
+    TestClient* m_client;               ///< FDBus 客户端指针
+    std::string m_shm_name;             ///< 共享内存名称
+    size_t m_chunk_size;                ///< 块大小
+    size_t m_batch_size;                ///< 每批传输的块数
+    SharedMemory m_shared_memory;       ///< 共享内存对象
+    TransferJournal m_journal;          ///< 传输日志
+    bool m_is_transferring;             ///< 是否正在传输
+    
+    // 当前传输会话信息（用于 SendChunk）
+    std::string m_current_session_id;
+    std::string m_current_file_name;
+    std::string m_current_file_md5;
+    size_t m_current_file_size;
+    size_t m_current_total_chunks;
 };
 
 }  // namespace fdbus

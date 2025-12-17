@@ -139,91 +139,99 @@ bool TestClient::SetTestInfo(const TestInfo& param) {
 
 // ==================== Get 方法实现 ====================
 
-bool TestClient::GetTestBool(bool& result) {
+bool TestClient::GetTestBool() const {
     LOG(INFO) << "[TestClient] GetTestBool called";
     
     CFdbSimpleSerializer serializer;  // 无参数
     CFdbSimpleDeserializer reply_data;
     
-    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_BOOL), serializer, reply_data)) {
+    // 注意：InvokeSync 是 non-const 方法，这里需要 const_cast
+    auto* self = const_cast<TestClient*>(this);
+    if (!self->InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_BOOL), serializer, reply_data)) {
         LOG(ERROR) << "[TestClient] GetTestBool failed";
         return false;
     }
     
     uint8_t value_byte;
     reply_data >> value_byte;
-    result = static_cast<bool>(value_byte);
+    bool result = static_cast<bool>(value_byte);
     
     LOG(INFO) << "[TestClient] GetTestBool returns: " << (result ? "true" : "false");
-    return true;
+    return result;
 }
 
-bool TestClient::GetTestInt(int& result) {
+int TestClient::GetTestInt() const {
     LOG(INFO) << "[TestClient] GetTestInt called";
     
     CFdbSimpleSerializer serializer;
     CFdbSimpleDeserializer reply_data;
     
-    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_INT), serializer, reply_data)) {
+    auto* self = const_cast<TestClient*>(this);
+    if (!self->InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_INT), serializer, reply_data)) {
         LOG(ERROR) << "[TestClient] GetTestInt failed";
-        return false;
+        return 0;  // 错误时返回默认值
     }
     
     int32_t value;
     reply_data >> value;
-    result = value;
     
-    LOG(INFO) << "[TestClient] GetTestInt returns: " << result;
-    return true;
+    LOG(INFO) << "[TestClient] GetTestInt returns: " << value;
+    return value;
 }
 
-bool TestClient::GetTestDouble(double& result) {
+double TestClient::GetTestDouble() const {
     LOG(INFO) << "[TestClient] GetTestDouble called";
     
     CFdbSimpleSerializer serializer;
     CFdbSimpleDeserializer reply_data;
     
-    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_DOUBLE), serializer, reply_data)) {
+    auto* self = const_cast<TestClient*>(this);
+    if (!self->InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_DOUBLE), serializer, reply_data)) {
         LOG(ERROR) << "[TestClient] GetTestDouble failed";
-        return false;
+        return 0.0;  // 错误时返回默认值
     }
     
     uint64_t value_bits;
     reply_data >> value_bits;
+    double result;
     std::memcpy(&result, &value_bits, sizeof(double));
     
     LOG(INFO) << "[TestClient] GetTestDouble returns: " << result;
-    return true;
+    return result;
 }
 
-bool TestClient::GetTestString(std::string& result) {
+std::string TestClient::GetTestString() const {
     LOG(INFO) << "[TestClient] GetTestString called";
     
     CFdbSimpleSerializer serializer;
     CFdbSimpleDeserializer reply_data;
     
-    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_STRING), serializer, reply_data)) {
+    auto* self = const_cast<TestClient*>(this);
+    if (!self->InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_STRING), serializer, reply_data)) {
         LOG(ERROR) << "[TestClient] GetTestString failed";
-        return false;
+        return "";  // 错误时返回空字符串
     }
     
+    std::string result;
     reply_data >> result;
     
     LOG(INFO) << "[TestClient] GetTestString returns: \"" << result << "\"";
-    return true;
+    return result;
 }
 
-bool TestClient::GetTestInfo(TestInfo& result) {
+TestInfo TestClient::GetTestInfo() const {
     LOG(INFO) << "[TestClient] GetTestInfo called";
     
     CFdbSimpleSerializer serializer;
     CFdbSimpleDeserializer reply_data;
     
-    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_INFO), serializer, reply_data)) {
+    auto* self = const_cast<TestClient*>(this);
+    if (!self->InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_GET_INFO), serializer, reply_data)) {
         LOG(ERROR) << "[TestClient] GetTestInfo failed";
-        return false;
+        return TestInfo();  // 错误时返回默认构造的对象
     }
     
+    TestInfo result;
     uint8_t bool_byte;
     uint64_t double_bits;
     reply_data >> bool_byte >> result.int_param >> double_bits >> result.string_param;
@@ -231,7 +239,7 @@ bool TestClient::GetTestInfo(TestInfo& result) {
     std::memcpy(&result.double_param, &double_bits, sizeof(double));
     
     LOG(INFO) << "[TestClient] GetTestInfo returns TestInfo";
-    return true;
+    return result;
 }
 
 // ==================== 文件传输 ====================

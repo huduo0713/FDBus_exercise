@@ -129,6 +129,7 @@ bool ClientConfig::LoadFromYaml(const std::string& config_path) {
                 auto shm = ft["shared_memory"];
                 m_file_transfer.shared_memory.name = shm["name"].as<std::string>("/fdbus_file_transfer");
                 m_file_transfer.shared_memory.chunk_size = shm["chunk_size"].as<size_t>(1024);
+                m_file_transfer.shared_memory.batch_size = shm["batch_size"].as<size_t>(1024);
             } else {
                 m_file_transfer.shared_memory.name = "/fdbus_file_transfer";
                 m_file_transfer.shared_memory.chunk_size = 1024;
@@ -145,8 +146,7 @@ bool ClientConfig::LoadFromYaml(const std::string& config_path) {
         } else {
             // 使用默认文件传输配置
             m_file_transfer.shared_memory.name = "/fdbus_file_transfer";
-            m_file_transfer.shared_memory.chunk_size = 1024;
-            m_file_transfer.client.journal_file = "/home/linux/.fdbus_transfer_journal.json";
+            m_file_transfer.shared_memory.chunk_size = 1024;            m_file_transfer.shared_memory.batch_size = 1024;            m_file_transfer.client.journal_file = "/home/linux/.fdbus_transfer_journal.json";
         }
         
         return true;

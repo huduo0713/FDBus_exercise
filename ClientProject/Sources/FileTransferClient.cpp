@@ -1,29 +1,37 @@
 #include "FileTransferClient.h"
+#include "TestClient.h"
 #include <glog/logging.h>
 #include <fstream>
 #include <cstring>
 #include <sys/stat.h>
 #include <libgen.h>
+#include <fdbus/CFdbSimpleSerializer.h>
 
 namespace ipc {
 namespace fdbus {
 
-FileTransferClient::FileTransferClient(const std::string& shm_name,
+FileTransferClient::FileTransferClient(TestClient* client,
+                                      const std::string& shm_name,
                                       size_t chunk_size,
+                                      size_t batch_size,
                                       const std::string& journal_file)
-    : m_shm_name(shm_name)
+    : m_client(client)
+    , m_shm_name(shm_name)
     , m_chunk_size(chunk_size)
+    , m_batch_size(batch_size)
     , m_journal(journal_file)
     , m_is_transferring(false) {
     
+    size_t shm_size = chunk_size * batch_size;  // 共享内存大小 = 块大小 × 批量大小
     LOG(INFO) << "FileTransferClient initialized: shm_name=" << shm_name
-              << ", chunk_size=" << chunk_size << ", journal=" << journal_file;
+              << ", chunk_size=" << chunk_size << ", batch_size=" << batch_size
+              << ", shm_size=" << shm_size << ", journal=" << journal_file;
     
     // 加载传输日志
     m_journal.Load();
     
-    // 创建共享内存
-    if (!m_shared_memory.Create(shm_name, chunk_size)) {
+    // 创建共享内存（大小为批量传输所需）
+    if (!m_shared_memory.Create(shm_name, shm_size)) {
         LOG(WARNING) << "Failed to create shared memory, will retry on first transfer";
     }
 }
@@ -124,6 +132,12 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
     m_is_transferring = true;
     m_current_session_id = session_id;
     
+    // 设置当前会话信息（供 SendChunk 使用）
+    m_current_file_name = file_name;
+    m_current_file_md5 = file_md5;
+    m_current_file_size = actual_size;
+    m_current_total_chunks = total_chunks;
+    
     // 更新状态为 IN_PROGRESS
     record.status = TransferStatus::IN_PROGRESS;
     record.last_update_time = std::time(nullptr);
@@ -133,9 +147,9 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
     ProgressBar progress(total_chunks, "Sending " + file_name);
     progress.Update(start_chunk);
     
-    // 分块发送
+    // 批量分块发送
     bool success = true;
-    for (size_t i = start_chunk; i < total_chunks; ++i) {
+    for (size_t batch_start = start_chunk; batch_start < total_chunks; batch_start += m_batch_size) {
         // 检查是否取消
         if (!m_is_transferring) {
             LOG(WARNING) << "Transfer canceled";
@@ -143,25 +157,37 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
             break;
         }
         
-        // 计算当前块的偏移和大小
-        size_t offset = i * m_chunk_size;
-        size_t chunk_size = std::min(m_chunk_size, actual_size - offset);
+        // 计算本批次的块数和实际数据大小
+        size_t batch_count = std::min(m_batch_size, total_chunks - batch_start);
+        size_t batch_start_offset = batch_start * m_chunk_size;
+        size_t batch_data_size = std::min(batch_count * m_chunk_size, actual_size - batch_start_offset);
         
-        // 发送块
-        if (!SendChunk(i, &file_buffer[offset], chunk_size)) {
-            LOG(ERROR) << "Failed to send chunk " << i;
+        // 一次性写入整个批次到共享内存（避免多次系统调用）
+        if (!m_shared_memory.Write(&file_buffer[batch_start_offset], batch_data_size, 0)) {
+            LOG(ERROR) << "Failed to write batch starting at chunk " << batch_start;
+            success = false;
+            break;
+        }
+        
+        // 移除热路径日志以提升性能
+        
+        // 一次性发送本批次的IPC通知
+        if (!SendChunk(batch_start, nullptr, batch_count)) {
+            LOG(ERROR) << "Failed to send batch starting at chunk " << batch_start;
             success = false;
             break;
         }
         
         // 更新记录
-        record.chunk_status[i] = true;
-        record.completed_chunks = i + 1;
+        for (size_t i = 0; i < batch_count; ++i) {
+            record.chunk_status[batch_start + i] = true;
+        }
+        record.completed_chunks = batch_start + batch_count;
         record.last_update_time = std::time(nullptr);
         m_journal.UpdateRecord(session_id, record);
         
         // 更新进度条
-        progress.Increment();
+        progress.Update(batch_start + batch_count);
     }
     
     m_is_transferring = false;
@@ -242,30 +268,45 @@ bool FileTransferClient::ReadFile(const std::string& file_path,
     return true;
 }
 
-bool FileTransferClient::SendChunk(size_t chunk_index,
+bool FileTransferClient::SendChunk(size_t batch_start_index,
                                   const unsigned char* data,
-                                  size_t size) {
-    LOG(INFO) << "Sending chunk: index=" << chunk_index << ", size=" << size;
+                                  size_t batch_count) {
+    // 移除热路径日志以提升性能
     
     // 确保共享内存已打开
     if (!m_shared_memory.IsOpen()) {
-        if (!m_shared_memory.Create(m_shm_name, m_chunk_size)) {
+        size_t shm_size = m_chunk_size * m_batch_size;
+        if (!m_shared_memory.Create(m_shm_name, shm_size)) {
             LOG(ERROR) << "Failed to create shared memory";
             return false;
         }
     }
     
-    // 写入共享内存
-    if (!m_shared_memory.Write(data, size, 0)) {
-        LOG(ERROR) << "Failed to write to shared memory";
+    // 注意：数据已经在调用者处写入共享内存，这里只发送IPC通知
+    
+    // 通过 FDBus 发送 IPC 通知给服务端
+    if (!m_client) {
+        LOG(ERROR) << "TestClient not initialized";
         return false;
     }
     
-    // 注意：这里需要通过 FDBus 发送 IPC 通知给服务端
-    // 实际的 FDBus 调用需要在 TestClient 中实现
-    // 这里只是完成了共享内存的写入部分
+    // 序列化元数据（包含批量信息）
+    CFdbSimpleSerializer serializer;
+    serializer << m_current_session_id 
+               << m_current_file_name 
+               << m_current_file_md5 
+               << (uint64_t)m_current_file_size 
+               << (uint32_t)m_current_total_chunks 
+               << (uint32_t)batch_start_index  // 批次起始块索引
+               << (uint32_t)batch_count;       // 本批次块数量
     
-    LOG(INFO) << "Chunk sent successfully";
+    // 调用 TestClient::SendFile 发送 IPC 消息
+    if (!m_client->SendFile(const_cast<unsigned char*>(serializer.buffer()), serializer.bufferSize())) {
+        LOG(ERROR) << "Failed to send IPC message";
+        return false;
+    }
+    
+    // 移除热路径日志以提升性能
     return true;
 }
 

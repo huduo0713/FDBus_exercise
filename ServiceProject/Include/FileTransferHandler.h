@@ -46,10 +46,12 @@ public:
      * @param save_dir 文件保存目录
      * @param shm_name 共享内存名称
      * @param chunk_size 块大小（字节）
+     * @param batch_size 每批传输的块数
      */
     FileTransferHandler(const std::string& save_dir,
                        const std::string& shm_name,
-                       size_t chunk_size);
+                       size_t chunk_size,
+                       size_t batch_size);
     
     /**
      * @brief 析构函数
@@ -70,7 +72,7 @@ public:
                      const std::string& file_md5);
     
     /**
-     * @brief 接收文件块
+     * @brief 接收文件块（单个块）
      * @param session_id 会话 ID
      * @param chunk_index 块索引
      * @param data 块数据
@@ -81,6 +83,17 @@ public:
                      size_t chunk_index,
                      const unsigned char* data,
                      size_t size);
+    
+    /**
+     * @brief 接收文件块批次（从共享内存批量读取）
+     * @param session_id 会话 ID
+     * @param batch_start_index 批次起始块索引
+     * @param batch_count 本批次块数量
+     * @return 是否成功
+     */
+    bool ReceiveBatch(const std::string& session_id,
+                     size_t batch_start_index,
+                     size_t batch_count);
     
     /**
      * @brief 完成文件传输（校验并保存）
@@ -106,6 +119,7 @@ private:
     std::string m_save_dir;                              ///< 文件保存目录
     std::string m_shm_name;                              ///< 共享内存名称
     size_t m_chunk_size;                                 ///< 块大小
+    size_t m_batch_size;                                 ///< 每批传输的块数
     std::map<std::string, FileTransferSession> m_sessions;  ///< 会话映射
     SharedMemory m_shared_memory;                        ///< 共享内存对象
     

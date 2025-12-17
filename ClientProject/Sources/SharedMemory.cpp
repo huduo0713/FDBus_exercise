@@ -135,16 +135,14 @@ bool SharedMemory::Write(const void* data, size_t size, size_t offset) {
         return false;
     }
     
-    LOG(INFO) << "Writing to shared memory: offset=" << offset << ", size=" << size;
+    // 移除热路径日志以提升性能（每批传输会调用此函数）
+    // VLOG(2) << "Writing to shared memory: offset=" << offset << ", size=" << size;
     
-    // 写入数据
+    // 写入数据（memcpy到共享内存，自动对其他进程可见）
     memcpy(static_cast<char*>(m_ptr) + offset, data, size);
     
-    // 确保数据同步到共享内存
-    if (msync(m_ptr, m_size, MS_SYNC) == -1) {
-        LOG(WARNING) << "msync failed: " << strerror(errno);
-        // 不返回失败，因为数据已经写入
-    }
+    // 注意：共享内存是进程间共享的物理内存，写入后立即可见
+    // 不需要msync()，因为我们使用的是MAP_SHARED，内核会自动处理
     
     return true;
 }
@@ -166,7 +164,8 @@ bool SharedMemory::Read(void* buffer, size_t size, size_t offset) {
         return false;
     }
     
-    LOG(INFO) << "Reading from shared memory: offset=" << offset << ", size=" << size;
+    // 移除热路径日志以提升性能（每批传输会调用此函数）
+    // VLOG(2) << "Reading from shared memory: offset=" << offset << ", size=" << size;
     
     // 读取数据
     memcpy(buffer, static_cast<const char*>(m_ptr) + offset, size);

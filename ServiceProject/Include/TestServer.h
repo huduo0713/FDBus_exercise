@@ -6,6 +6,8 @@
 #include <fdbus/CFdbSimpleSerializer.h>
 #include "TestServiceImpl.h"
 #include "FDBusProtocol.h"
+#include "FileTransferHandler.h"
+#include <memory>
 
 using namespace ipc::fdbus;
 
@@ -24,6 +26,18 @@ public:
      * @param worker 工作线程（可选）
      */
     explicit TestServer(const char* name, CBaseWorker* worker = nullptr);
+    
+    /**
+     * @brief 初始化文件传输处理器
+     * @param save_dir 文件保存目录
+     * @param shm_name 共享内存名称
+     * @param chunk_size 块大小
+     * @param batch_size 每批传输的块数
+     */
+    void InitFileTransferHandler(const std::string& save_dir,
+                                 const std::string& shm_name,
+                                 size_t chunk_size,
+                                 size_t batch_size);
     
     /**
      * @brief 析构函数
@@ -135,6 +149,9 @@ private:
 
 private:
     TestServiceImpl m_service_impl;  ///< 业务逻辑实现
+    std::unique_ptr<FileTransferHandler> m_file_handler;  ///< 文件传输处理器
+    std::string m_shm_name;  ///< 共享内存名称
+    size_t m_chunk_size;     ///< 块大小
 };
 
 #endif // TEST_SERVER_H

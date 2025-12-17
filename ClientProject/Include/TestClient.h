@@ -14,12 +14,13 @@ using namespace ipc::fdbus;
 /**
  * @brief TestClient - FDBus Client 封装类
  * 
- * 继承自 FDBus 的 CBaseClient，负责：
- * 1. 连接到服务端并调用远程方法（Set/Get 接口）
- * 2. 订阅服务端广播事件
- * 3. 接收广播并回调 ITestListener
+ * 继承自 FDBus 的 CBaseClient 和 ITestService 接口，负责：
+ * 1. 实现 ITestService 接口（通过 FDBus IPC 调用服务端）
+ * 2. 连接到服务端并调用远程方法（Set/Get 接口）
+ * 3. 订阅服务端广播事件
+ * 4. 接收广播并回调 ITestListener
  */
-class TestClient : public CBaseClient {
+class TestClient : public CBaseClient, public ITestService {
 public:
     /**
      * @brief 构造函数
@@ -46,70 +47,65 @@ public:
      * @param param 布尔值
      * @return 是否调用成功
      */
-    bool SetTestBool(bool param);
+    bool SetTestBool(bool param) override;
     
     /**
      * @brief 调用服务端 SetTestInt
      * @param param 整数值
      * @return 是否调用成功
      */
-    bool SetTestInt(int param);
+    bool SetTestInt(int param) override;
     
     /**
      * @brief 调用服务端 SetTestDouble
      * @param param 浮点数值
      * @return 是否调用成功
      */
-    bool SetTestDouble(double param);
+    bool SetTestDouble(double param) override;
     
     /**
      * @brief 调用服务端 SetTestString
      * @param param 字符串值
      * @return 是否调用成功
      */
-    bool SetTestString(const std::string& param);
+    bool SetTestString(const std::string& param) override;
     
     /**
      * @brief 调用服务端 SetTestInfo
      * @param param TestInfo 结构体
      * @return 是否调用成功
      */
-    bool SetTestInfo(const TestInfo& param);
+    bool SetTestInfo(const TestInfo& param) override;
     
     /**
      * @brief 调用服务端 GetTestBool
-     * @param[out] result 返回的布尔值
-     * @return 是否调用成功
+     * @return 布尔值
      */
-    bool GetTestBool(bool& result);
+    bool GetTestBool() const override;
     
     /**
      * @brief 调用服务端 GetTestInt
-     * @param[out] result 返回的整数值
-     * @return 是否调用成功
+     * @return 整数值
      */
-    bool GetTestInt(int& result);
+    int GetTestInt() const override;
     
     /**
      * @brief 调用服务端 GetTestDouble
-     * @param[out] result 返回的浮点数值
-     * @return 是否调用成功
+     * @return 浮点数值
      */
-    bool GetTestDouble(double& result);
+    double GetTestDouble() const override;
     
     /**
      * @brief 调用服务端 GetTestString
-     * @param[out] result 返回的字符串值
-     * @return 是否调用成功
+     * @return 字符串值
      */
-    bool GetTestString(std::string& result);
+    std::string GetTestString() const override;
     
     /**
      * @brief 调用服务端 GetTestInfo
-     * @param[out] result 返回的 TestInfo 结构体
-     * @return 是否调用成功
+     * @return TestInfo 结构体
      */
-    bool GetTestInfo(TestInfo& result);
+    TestInfo GetTestInfo() const override;
     
     /**
      * @brief 调用服务端 SendFile（发送文件数据）
@@ -117,7 +113,7 @@ public:
      * @param file_size 文件大小
      * @return 是否调用成功
      */
-    bool SendFile(unsigned char* file_buf, size_t file_size);
+    bool SendFile(unsigned char* file_buf, size_t file_size) override;
     
     /**
      * @brief 订阅所有事件

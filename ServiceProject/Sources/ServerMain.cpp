@@ -55,6 +55,14 @@ int main(int argc, char* argv[]) {
     {
         TestServer server(server_name, &worker);
         
+        // 初始化文件传输处理器（使用配置文件中的参数）
+        const auto& ft_cfg = config.GetFileTransferConfig();
+        server.InitFileTransferHandler(ft_cfg.server.save_dir,
+                                       ft_cfg.shared_memory.name,
+                                       ft_cfg.shared_memory.chunk_size,
+                                       ft_cfg.shared_memory.batch_size);
+        LOG(INFO) << "[ServerMain] FileTransferHandler initialized";
+        
         // 启用事件缓存（可选，但建议启用）
         server.enableEventCache(true);
         

@@ -52,6 +52,7 @@ public:
     struct SharedMemoryConfig {
         std::string name;
         size_t chunk_size;
+        size_t batch_size;  // 每批传输的块数
     };
     
     struct FileTransferClientConfig {

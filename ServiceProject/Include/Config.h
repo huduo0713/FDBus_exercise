@@ -42,6 +42,22 @@ public:
         LogConfig log;
         int worker_threads;
     };
+    
+    struct SharedMemoryConfig {
+        std::string name;
+        size_t chunk_size;
+        size_t batch_size;  // 每批传输的块数
+    };
+    
+    struct FileTransferServerConfig {
+        std::string save_dir;
+        std::string journal_file;
+    };
+    
+    struct FileTransferConfig {
+        SharedMemoryConfig shared_memory;
+        FileTransferServerConfig server;
+    };
 
 public:
     /**
@@ -65,6 +81,11 @@ public:
      * @brief 获取服务端配置
      */
     const ServerConfigData& GetServerConfig() const { return m_server; }
+    
+    /**
+     * @brief 获取文件传输配置
+     */
+    const FileTransferConfig& GetFileTransferConfig() const { return m_file_transfer; }
 
 private:
     ServerConfig();  // 单例模式：私有构造
@@ -93,6 +114,7 @@ private:
 private:
     CommonConfig m_common;
     ServerConfigData m_server;
+    FileTransferConfig m_file_transfer;
     bool m_loaded_from_file;  // 是否从文件加载成功
 };
 

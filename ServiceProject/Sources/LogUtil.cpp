@@ -47,12 +47,13 @@ void LogUtil::Init(const char* program_name, const std::string& log_dir) {
     // 停止日志超过指定大小后写入
     FLAGS_stop_logging_if_full_disk = true;
     
-    // 清理旧日志，保留最新的 5 个文件
-    CleanOldLogs(log_dir, std::string(program_name) + ".log.", 5);
-    
     LOG(INFO) << "=== Log system initialized ===";
     LOG(INFO) << "Program: " << program_name;
     LOG(INFO) << "Log directory: " << log_dir;
+    
+    // 在初始化完成后清理旧日志（此时新日志文件已创建）
+    // 保留最新的 5 个文件（包括刚创建的）
+    CleanOldLogs(log_dir, std::string(program_name) + ".log.", 5);
 }
 
 void LogUtil::Shutdown() {

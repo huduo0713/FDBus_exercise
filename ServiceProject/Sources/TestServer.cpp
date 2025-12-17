@@ -1,5 +1,6 @@
 #include "TestServer.h"
 #include "LogUtil.h"
+#include "SharedMemory.h"
 #include <glog/logging.h>
 #include <fdbus/CFdbMessage.h>
 #include <cstring>  // for std::memcpy
@@ -13,6 +14,18 @@ TestServer::TestServer(const char* name, CBaseWorker* worker)
 
 TestServer::~TestServer() {
     LOG(INFO) << "[TestServer] Server destroyed";
+}
+
+void TestServer::InitFileTransferHandler(const std::string& save_dir,
+                                         const std::string& shm_name,
+                                         size_t chunk_size,
+                                         size_t batch_size) {
+    m_shm_name = shm_name;
+    m_chunk_size = chunk_size;
+    m_file_handler = std::make_unique<FileTransferHandler>(save_dir, shm_name, chunk_size, batch_size);
+    LOG(INFO) << "[TestServer] FileTransferHandler initialized: save_dir=" << save_dir
+              << ", shm_name=" << shm_name << ", chunk_size=" << chunk_size
+              << ", batch_size=" << batch_size;
 }
 
 // ==================== FDBus 回调函数 ====================
@@ -326,34 +339,79 @@ void TestServer::HandleSendFile(CBaseJob::Ptr& msg_ref) {
     
     LOG(INFO) << "[TestServer] HandleSendFile called";
     
-    // 解析参数：file_buf 和 file_size
-    // 注意：根据项目要求，接口签名是 SendFile(unsigned char* file_buf, size_t file_size)
-    // FDBus 中通过 getPayloadBuffer() 和 getPayloadSize() 获取数据
-    
-    const uint8_t* file_buf = reinterpret_cast<const uint8_t*>(msg->getPayloadBuffer());
-    size_t file_size = msg->getPayloadSize();
-    
-    if (file_buf == nullptr || file_size == 0) {
-        LOG(ERROR) << "[TestServer] Invalid file buffer or size";
-        
+    if (!m_file_handler) {
+        LOG(ERROR) << "[TestServer] FileTransferHandler not initialized";
         CFdbSimpleSerializer serializer;
         serializer << static_cast<uint8_t>(false);
-        msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "SendFile failed");
+        msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "Handler not initialized");
         return;
     }
     
-    LOG(INFO) << "[TestServer] Received file data: size=" << file_size;
+    // 解析 IPC 消息中的元数据
+    CFdbSimpleDeserializer deserializer(msg->getPayloadBuffer(), msg->getPayloadSize());
     
-    // 调用业务逻辑（这里暂时只记录日志，实际的文件接收逻辑需要配合共享内存）
-    // 注意：按照设计方案，文件传输应该通过共享内存进行，而不是直接通过 FDBus 消息
-    // 这里的 HandleSendFile 主要用于接收传输元数据（文件名、MD5等）和控制命令
+    std::string session_id;
+    std::string file_name;
+    std::string file_md5;
+    uint64_t file_size;
+    uint32_t total_chunks;
+    uint32_t batch_start_index;
+    uint32_t batch_count;
     
-    bool result = m_service_impl.SendFile(const_cast<unsigned char*>(file_buf), file_size);
+    try {
+        deserializer >> session_id >> file_name >> file_md5 
+                     >> file_size >> total_chunks >> batch_start_index >> batch_count;
+    } catch (...) {
+        LOG(ERROR) << "[TestServer] Failed to parse message";
+        CFdbSimpleSerializer serializer;
+        serializer << static_cast<uint8_t>(false);
+        msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "Parse failed");
+        return;
+    }
+    
+    // 移除热路径日志以提升性能（只保留开始和结束日志）
+    
+    bool result = false;
+    
+    // 如果是第一个批次，创建传输会话
+    if (batch_start_index == 0) {
+        result = m_file_handler->StartSession(session_id, file_name, 
+                                             static_cast<size_t>(file_size), file_md5);
+        if (!result) {
+            LOG(ERROR) << "[TestServer] Failed to start session";
+            CFdbSimpleSerializer serializer;
+            serializer << static_cast<uint8_t>(false);
+            msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "Start session failed");
+            return;
+        }
+        // 移除热路径日志
+    }
+    
+    // 批量接收数据块（从共享内存批量读取）
+    result = m_file_handler->ReceiveBatch(session_id, batch_start_index, batch_count);
+    
+    if (!result) {
+        LOG(ERROR) << "[TestServer] Failed to receive batch starting at " << batch_start_index;
+        CFdbSimpleSerializer serializer;
+        serializer << static_cast<uint8_t>(false);
+        msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "Receive batch failed");
+        return;
+    }
+    
+    // 如果是最后一个批次，完成传输（MD5校验并保存文件）
+    if (batch_start_index + batch_count >= total_chunks) {
+        result = m_file_handler->CompleteTransfer(session_id);
+        if (result) {
+            LOG(INFO) << "[TestServer] File transfer completed successfully";
+        } else {
+            LOG(ERROR) << "[TestServer] Failed to complete transfer (MD5 mismatch or save failed)";
+        }
+    }
     
     // 回复客户端
     CFdbSimpleSerializer serializer;
     serializer << static_cast<uint8_t>(result);
-    msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "SendFile result");
+    msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize());
     
-    LOG(INFO) << "[TestServer] SendFile completed: " << (result ? "success" : "failed");
+    // 移除热路径日志以提升性能
 }

@@ -10,19 +10,23 @@ namespace fdbus {
 
 FileTransferHandler::FileTransferHandler(const std::string& save_dir,
                                          const std::string& shm_name,
-                                         size_t chunk_size)
+                                         size_t chunk_size,
+                                         size_t batch_size)
     : m_save_dir(save_dir)
     , m_shm_name(shm_name)
-    , m_chunk_size(chunk_size) {
+    , m_chunk_size(chunk_size)
+    , m_batch_size(batch_size) {
     
+    size_t shm_size = chunk_size * batch_size;  // 共享内存大小 = 块大小 × 批量大小
     LOG(INFO) << "FileTransferHandler initialized: save_dir=" << save_dir
-              << ", shm_name=" << shm_name << ", chunk_size=" << chunk_size;
+              << ", shm_name=" << shm_name << ", chunk_size=" << chunk_size
+              << ", batch_size=" << batch_size << ", shm_size=" << shm_size;
     
     // 创建保存目录（如果不存在）
     mkdir(save_dir.c_str(), 0755);
     
     // 打开共享内存（服务端打开，客户端创建）
-    if (!m_shared_memory.Open(shm_name, chunk_size)) {
+    if (!m_shared_memory.Open(shm_name, shm_size)) {
         LOG(WARNING) << "Failed to open shared memory, will retry on first transfer";
     }
 }
@@ -108,6 +112,62 @@ bool FileTransferHandler::ReceiveChunk(const std::string& session_id,
     
     LOG(INFO) << "Chunk received: " << session.received_chunks
               << "/" << session.total_chunks;
+    
+    return true;
+}
+
+bool FileTransferHandler::ReceiveBatch(const std::string& session_id,
+                                       size_t batch_start_index,
+                                       size_t batch_count) {
+    // 移除热路径日志以提升性能
+    
+    // 查找会话
+    auto it = m_sessions.find(session_id);
+    if (it == m_sessions.end()) {
+        LOG(ERROR) << "Session not found: " << session_id;
+        return false;
+    }
+    
+    auto& session = it->second;
+    
+    // 确保共享内存已打开
+    if (!m_shared_memory.IsOpen()) {
+        size_t shm_size = m_chunk_size * m_batch_size;
+        if (!m_shared_memory.Open(m_shm_name, shm_size)) {
+            LOG(ERROR) << "Failed to open shared memory";
+            return false;
+        }
+    }
+    
+    // 计算批次数据大小和目标偏移
+    size_t batch_start_offset = batch_start_index * m_chunk_size;
+    size_t batch_data_size = std::min(batch_count * m_chunk_size, 
+                                      session.total_size - batch_start_offset);
+    
+    // 一次性从共享内存读取整个批次（避免多次系统调用）
+    if (!m_shared_memory.Read(&session.buffer[batch_start_offset], batch_data_size, 0)) {
+        LOG(ERROR) << "Failed to read batch from shared memory";
+        return false;
+    }
+    
+    // 移除热路径日志以提升性能
+    
+    // 批量更新块状态
+    for (size_t i = 0; i < batch_count; ++i) {
+        size_t chunk_index = batch_start_index + i;
+        
+        if (chunk_index >= session.total_chunks) {
+            LOG(WARNING) << "Chunk index out of range: " << chunk_index;
+            break;
+        }
+        
+        if (!session.chunk_status[chunk_index]) {
+            session.chunk_status[chunk_index] = true;
+            session.received_chunks++;
+        }
+    }
+    
+    // 移除热路径日志以提升性能
     
     return true;
 }

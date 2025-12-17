@@ -102,11 +102,13 @@ int main(int argc, char* argv[]) {
         std::cout << "📢 Event notifications will appear automatically when data changes." << std::endl;
         std::cout << "📝 Note: Event messages may appear between menu prompts.\n" << std::endl;
         
-        // 初始化文件传输客户端
+        // 初始化文件传输客户端（传递 TestClient 指针）
         auto& file_transfer_config = config.GetFileTransferConfig();
         FileTransferClient file_transfer_client(
+            &client,  // 传递 TestClient 指针以发送 IPC 消息
             file_transfer_config.shared_memory.name,
             file_transfer_config.shared_memory.chunk_size,
+            file_transfer_config.shared_memory.batch_size,
             file_transfer_config.client.journal_file
         );
         LOG(INFO) << "[ClientMain] FileTransferClient initialized";
@@ -232,56 +234,36 @@ int main(int argc, char* argv[]) {
             }
             
             case 6: {  // Get Bool
-                bool value;
-                if (client.GetTestBool(value)) {
-                    std::cout << "✅ Bool value: " << (value ? "true" : "false") << std::endl;
-                } else {
-                    std::cout << "❌ Failed to get bool value" << std::endl;
-                }
+                bool value = client.GetTestBool();
+                std::cout << "✅ Bool value: " << (value ? "true" : "false") << std::endl;
                 break;
             }
             
             case 7: {  // Get Int
-                int value;
-                if (client.GetTestInt(value)) {
-                    std::cout << "✅ Int value: " << value << std::endl;
-                } else {
-                    std::cout << "❌ Failed to get int value" << std::endl;
-                }
+                int value = client.GetTestInt();
+                std::cout << "✅ Int value: " << value << std::endl;
                 break;
             }
             
             case 8: {  // Get Double
-                double value;
-                if (client.GetTestDouble(value)) {
-                    std::cout << "✅ Double value: " << value << std::endl;
-                } else {
-                    std::cout << "❌ Failed to get double value" << std::endl;
-                }
+                double value = client.GetTestDouble();
+                std::cout << "✅ Double value: " << value << std::endl;
                 break;
             }
             
             case 9: {  // Get String
-                std::string value;
-                if (client.GetTestString(value)) {
-                    std::cout << "✅ String value: \"" << value << "\"" << std::endl;
-                } else {
-                    std::cout << "❌ Failed to get string value" << std::endl;
-                }
+                std::string value = client.GetTestString();
+                std::cout << "✅ String value: \"" << value << "\"" << std::endl;
                 break;
             }
             
             case 10: {  // Get TestInfo
-                TestInfo value;
-                if (client.GetTestInfo(value)) {
-                    std::cout << "✅ TestInfo value:" << std::endl;
-                    std::cout << "  - bool_param: " << (value.bool_param ? "true" : "false") << std::endl;
-                    std::cout << "  - int_param: " << value.int_param << std::endl;
-                    std::cout << "  - double_param: " << value.double_param << std::endl;
-                    std::cout << "  - string_param: \"" << value.string_param << "\"" << std::endl;
-                } else {
-                    std::cout << "❌ Failed to get TestInfo value" << std::endl;
-                }
+                TestInfo value = client.GetTestInfo();
+                std::cout << "✅ TestInfo value:" << std::endl;
+                std::cout << "  - bool_param: " << (value.bool_param ? "true" : "false") << std::endl;
+                std::cout << "  - int_param: " << value.int_param << std::endl;
+                std::cout << "  - double_param: " << value.double_param << std::endl;
+                std::cout << "  - string_param: \"" << value.string_param << "\"" << std::endl;
                 break;
             }
             
