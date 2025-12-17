@@ -208,6 +208,159 @@ struct TestInfo {
 };
 ```
 
+### 4. 文件传输功能 ✨NEW
+
+基于 POSIX 共享内存和 FDBus IPC 实现的文件传输系统，支持：
+
+#### 核心特性
+- **固定1KB块传输**：按照项目要求使用固定1024字节块大小
+- **MD5完整性校验**：使用 OpenSSL MD5 算法验证文件完整性
+- **断点续传**：支持传输中断后从断点恢复，使用 JSON 持久化传输状态
+- **实时进度显示**：tqdm 风格进度条，显示传输速度和预计剩余时间
+- **事务日志**：借鉴 Linux 文件系统 journal 机制，可靠记录传输状态
+
+#### 接口定义
+
+```cpp
+// 服务端接口（ITestService）
+bool SendFile(unsigned char* file_buf, size_t file_size);
+
+// 客户端接口（FileTransferClient）
+bool SendFile(const std::string& file_path, bool resume = true);
+bool ResumeTransfer(const std::string& session_id);
+std::vector<FileTransferRecord> GetIncompleteTransfers();
+```
+
+#### 架构设计
+
+**服务端组件**：
+- `FileTransferHandler`: 文件块接收、组装、MD5校验、保存
+- `SharedMemory`: POSIX共享内存封装（`shm_open/mmap`）
+- `MD5Util`: OpenSSL MD5 计算工具
+
+**客户端组件**：
+- `FileTransferClient`: 文件读取、分块、断点续传控制
+- `TransferJournal`: JSON格式传输日志（支持断点续传）
+- `ProgressBar`: 实时进度显示（速度/ETA计算）
+- `SharedMemory`: 与服务端共享的内存区域
+
+#### 传输流程
+
+```
+Client                              SharedMemory                Server
+  │                                      │                        │
+  ├──1. 读取文件到内存                   │                        │
+  ├──2. 计算 MD5                         │                        │
+  ├──3. 创建传输日志                     │                        │
+  │                                      │                        │
+  ├──4. 分块循环开始─────────────────────┤                        │
+  │                                      │                        │
+  ├──5. 写入块数据到共享内存─────────────>│                        │
+  │                                      │                        │
+  ├──6. 调用 SendFile() ─────────────────┼───────────────────────>│
+  │      (FDBus IPC通知)                 │                        │
+  │                                      │                        ├──7. 从共享内存读取块
+  │                                      │<───────────────────────┤
+  │                                      │                        │
+  │                                      │                        ├──8. 组装到缓冲区
+  │                                      │                        │
+  ├──9. 更新传输日志                     │                        │
+  │    (completed_chunks++)              │                        │
+  │                                      │                        │
+  └──10. 重复步骤 4-9 直到全部块传输完成─┘                        │
+                                                                   │
+                                                                   ├──11. MD5校验
+                                                                   │
+                                                                   └──12. 保存文件
+```
+
+#### 断点续传机制
+
+**传输日志格式** (`~/.fdbus_transfer_journal.json`):
+```json
+{
+  "version": "1.0",
+  "records": [
+    {
+      "session_id": "1702800000_1234",
+      "file_path": "/path/to/file.dat",
+      "file_name": "file.dat",
+      "file_md5": "5d41402abc4b2a76b9719d911017c592",
+      "file_size": 102400,
+      "total_chunks": 100,
+      "completed_chunks": 60,
+      "chunk_status": [true, true, ..., false],
+      "status": "PAUSED",
+      "start_time": 1702800000,
+      "last_update_time": 1702800030,
+      "error_message": ""
+    }
+  ]
+}
+```
+
+**状态机**：
+```
+PENDING → IN_PROGRESS → [PAUSED/COMPLETED/FAILED]
+```
+
+#### 使用示例
+
+**客户端命令**：
+```
+========== Test Client Menu ==========
+...
+File Transfer:
+ 11. Send File                    # 发送文件
+ 12. List Incomplete Transfers    # 列出未完成的传输
+ 13. Resume Transfer              # 恢复中断的传输
+...
+```
+
+**发送文件**：
+```bash
+Enter choice: 11
+Enter file path: /path/to/large_file.bin
+
+📤 Sending file: /path/to/large_file.bin
+Sending large_file.bin: [████████████████████░░░░] 80% (819/1024) | Speed: 2.5 MB/s | ETA: 16s
+
+✅ File sent successfully!
+```
+
+**恢复传输**：
+```bash
+Enter choice: 13
+
+📋 Select transfer to resume:
+  [1] large_file.bin - 60% complete
+
+Enter number (1-1): 1
+
+📤 Resuming transfer: large_file.bin
+Sending large_file.bin: [████████████████████████] 100% (1024/1024) | Speed: 3.2 MB/s | ETA: 0s
+
+✅ File transfer resumed and completed successfully!
+```
+
+#### 配置参数
+
+在 `config.yaml` 中配置文件传输参数：
+
+```yaml
+file_transfer:
+  shared_memory:
+    name: "/fdbus_file_transfer"    # 共享内存名称
+    chunk_size: 1024                # 块大小（固定1KB）
+  
+  server:
+    save_dir: "/home/linux/dbus_exercise_huduo/received_files"
+    journal_file: "/home/linux/dbus_exercise_huduo/received_files/.fdbus_transfer_journal.json"
+  
+  client:
+    journal_file: "/home/linux/.fdbus_transfer_journal.json"
+```
+
 ## 🚀 编译与安装
 
 ### 前置依赖

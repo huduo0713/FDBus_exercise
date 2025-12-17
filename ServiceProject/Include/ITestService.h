@@ -25,6 +25,9 @@ public:
     virtual double GetTestDouble() const = 0;
     virtual std::string GetTestString() const = 0;
     virtual TestInfo GetTestInfo() const = 0;
+    
+    // 文件传输接口
+    virtual bool SendFile(unsigned char* file_buf, size_t file_size) = 0;
 };
 
 #endif // ITEST_SERVICE_H

@@ -120,6 +120,35 @@ bool ClientConfig::LoadFromYaml(const std::string& config_path) {
             LoadDefaults();
         }
         
+        // 解析文件传输配置
+        if (config["file_transfer"]) {
+            auto ft = config["file_transfer"];
+            
+            // 共享内存配置
+            if (ft["shared_memory"]) {
+                auto shm = ft["shared_memory"];
+                m_file_transfer.shared_memory.name = shm["name"].as<std::string>("/fdbus_file_transfer");
+                m_file_transfer.shared_memory.chunk_size = shm["chunk_size"].as<size_t>(1024);
+            } else {
+                m_file_transfer.shared_memory.name = "/fdbus_file_transfer";
+                m_file_transfer.shared_memory.chunk_size = 1024;
+            }
+            
+            // 客户端配置
+            if (ft["client"]) {
+                auto ftc = ft["client"];
+                m_file_transfer.client.journal_file = ftc["journal_file"].as<std::string>(
+                    "/home/linux/.fdbus_transfer_journal.json");
+            } else {
+                m_file_transfer.client.journal_file = "/home/linux/.fdbus_transfer_journal.json";
+            }
+        } else {
+            // 使用默认文件传输配置
+            m_file_transfer.shared_memory.name = "/fdbus_file_transfer";
+            m_file_transfer.shared_memory.chunk_size = 1024;
+            m_file_transfer.client.journal_file = "/home/linux/.fdbus_transfer_journal.json";
+        }
+        
         return true;
     } catch (const YAML::Exception& e) {
         std::cerr << "[ClientConfig] YAML parse error: " << e.what() << std::endl;
@@ -142,6 +171,11 @@ void ClientConfig::LoadDefaults() {
     m_client.log.max_files = DEFAULT_LOG_MAX_FILES;
     m_client.connection.retry_interval_ms = DEFAULT_RETRY_INTERVAL_MS;
     m_client.connection.max_attempts = DEFAULT_MAX_ATTEMPTS;
+    
+    // 文件传输配置默认值
+    m_file_transfer.shared_memory.name = "/fdbus_file_transfer";
+    m_file_transfer.shared_memory.chunk_size = 1024;
+    m_file_transfer.client.journal_file = "/home/linux/.fdbus_transfer_journal.json";
 }
 
 }  // namespace fdbus

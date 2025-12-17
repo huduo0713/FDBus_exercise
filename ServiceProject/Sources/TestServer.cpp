@@ -55,6 +55,9 @@ void TestServer::onInvoke(CBaseJob::Ptr& msg_ref) {
         case MethodId::METHOD_GET_INFO:
             HandleGetInfo(msg_ref);
             break;
+        case MethodId::METHOD_SEND_FILE:
+            HandleSendFile(msg_ref);
+            break;
         default:
             LOG(WARNING) << "[TestServer] Unknown method ID: " << method_id;
             break;
@@ -314,4 +317,43 @@ void TestServer::BroadcastInfoChanged(const TestInfo& value) {
                << double_bits << value.string_param;
     
     broadcast(static_cast<FdbMsgCode_t>(BroadcastId::BROADCAST_INFO_CHANGED), serializer.buffer(), serializer.bufferSize());
+}
+
+// ==================== 文件传输处理函数 ====================
+
+void TestServer::HandleSendFile(CBaseJob::Ptr& msg_ref) {
+    auto msg = castToMessage<CFdbMessage*>(msg_ref);
+    
+    LOG(INFO) << "[TestServer] HandleSendFile called";
+    
+    // 解析参数：file_buf 和 file_size
+    // 注意：根据项目要求，接口签名是 SendFile(unsigned char* file_buf, size_t file_size)
+    // FDBus 中通过 getPayloadBuffer() 和 getPayloadSize() 获取数据
+    
+    const uint8_t* file_buf = reinterpret_cast<const uint8_t*>(msg->getPayloadBuffer());
+    size_t file_size = msg->getPayloadSize();
+    
+    if (file_buf == nullptr || file_size == 0) {
+        LOG(ERROR) << "[TestServer] Invalid file buffer or size";
+        
+        CFdbSimpleSerializer serializer;
+        serializer << static_cast<uint8_t>(false);
+        msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "SendFile failed");
+        return;
+    }
+    
+    LOG(INFO) << "[TestServer] Received file data: size=" << file_size;
+    
+    // 调用业务逻辑（这里暂时只记录日志，实际的文件接收逻辑需要配合共享内存）
+    // 注意：按照设计方案，文件传输应该通过共享内存进行，而不是直接通过 FDBus 消息
+    // 这里的 HandleSendFile 主要用于接收传输元数据（文件名、MD5等）和控制命令
+    
+    bool result = m_service_impl.SendFile(const_cast<unsigned char*>(file_buf), file_size);
+    
+    // 回复客户端
+    CFdbSimpleSerializer serializer;
+    serializer << static_cast<uint8_t>(result);
+    msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "SendFile result");
+    
+    LOG(INFO) << "[TestServer] SendFile completed: " << (result ? "success" : "failed");
 }

@@ -2,6 +2,7 @@
 #include "TestListenerImpl.h"
 #include "LogUtil.h"
 #include "Config.h"
+#include "FileTransferClient.h"
 #include <glog/logging.h>
 #include <fdbus/CBaseWorker.h>
 #include <fdbus/CFdbContext.h>
@@ -9,6 +10,7 @@
 #include <iostream>
 #include <string>
 #include <limits>
+#include <vector>
 
 using namespace ipc::fdbus;
 // 全局运行标志（用于检测服务器断开）
@@ -27,6 +29,10 @@ void ShowMenu() {
     std::cout << "  8. Get Double" << std::endl;
     std::cout << "  9. Get String" << std::endl;
     std::cout << " 10. Get TestInfo" << std::endl;
+    std::cout << "\nFile Transfer:" << std::endl;
+    std::cout << " 11. Send File" << std::endl;
+    std::cout << " 12. List Incomplete Transfers" << std::endl;
+    std::cout << " 13. Resume Transfer" << std::endl;
     std::cout << "\nOther:" << std::endl;
     std::cout << "  0. Exit" << std::endl;
     std::cout << "======================================" << std::endl;
@@ -95,6 +101,30 @@ int main(int argc, char* argv[]) {
         
         std::cout << "📢 Event notifications will appear automatically when data changes." << std::endl;
         std::cout << "📝 Note: Event messages may appear between menu prompts.\n" << std::endl;
+        
+        // 初始化文件传输客户端
+        auto& file_transfer_config = config.GetFileTransferConfig();
+        FileTransferClient file_transfer_client(
+            file_transfer_config.shared_memory.name,
+            file_transfer_config.shared_memory.chunk_size,
+            file_transfer_config.client.journal_file
+        );
+        LOG(INFO) << "[ClientMain] FileTransferClient initialized";
+        
+        // 检查未完成的传输（Phase 3: 断点续传）
+        auto incomplete_transfers = file_transfer_client.GetIncompleteTransfers();
+        if (!incomplete_transfers.empty()) {
+            std::cout << "\n⚠️  Found " << incomplete_transfers.size() << " incomplete file transfer(s):" << std::endl;
+            for (size_t i = 0; i < incomplete_transfers.size(); ++i) {
+                const auto& record = incomplete_transfers[i];
+                double progress = record.total_chunks > 0 
+                    ? (static_cast<double>(record.completed_chunks) / record.total_chunks * 100.0) 
+                    : 0.0;
+                std::cout << "  [" << (i+1) << "] " << record.file_name 
+                          << " - " << progress << "% complete" << std::endl;
+            }
+            std::cout << "💡 Use command '13' to resume any incomplete transfer.\n" << std::endl;
+        }
         
         // 主循环：显示菜单并处理用户输入
         bool running = true;
@@ -251,6 +281,102 @@ int main(int argc, char* argv[]) {
                     std::cout << "  - string_param: \"" << value.string_param << "\"" << std::endl;
                 } else {
                     std::cout << "❌ Failed to get TestInfo value" << std::endl;
+                }
+                break;
+            }
+            
+            case 11: {  // Send File
+                std::cout << "Enter file path: ";
+                std::string file_path;
+                std::getline(std::cin, file_path);
+                
+                if (file_path.empty()) {
+                    std::cout << "❌ File path cannot be empty!" << std::endl;
+                    break;
+                }
+                
+                std::cout << "\n📤 Sending file: " << file_path << std::endl;
+                
+                if (file_transfer_client.SendFile(file_path, true)) {
+                    std::cout << "\n✅ File sent successfully!" << std::endl;
+                } else {
+                    std::cout << "\n❌ Failed to send file!" << std::endl;
+                }
+                break;
+            }
+            
+            case 12: {  // List Incomplete Transfers
+                auto incomplete = file_transfer_client.GetIncompleteTransfers();
+                
+                if (incomplete.empty()) {
+                    std::cout << "✅ No incomplete transfers found." << std::endl;
+                } else {
+                    std::cout << "\n📋 Incomplete Transfers (" << incomplete.size() << "):" << std::endl;
+                    std::cout << "────────────────────────────────────────────────────" << std::endl;
+                    for (size_t i = 0; i < incomplete.size(); ++i) {
+                        const auto& record = incomplete[i];
+                        double progress = record.total_chunks > 0 
+                            ? (static_cast<double>(record.completed_chunks) / record.total_chunks * 100.0) 
+                            : 0.0;
+                        
+                        std::cout << "[" << (i+1) << "] Session ID: " << record.session_id << std::endl;
+                        std::cout << "    File: " << record.file_name << std::endl;
+                        std::cout << "    Path: " << record.file_path << std::endl;
+                        std::cout << "    Progress: " << progress << "% (" 
+                                  << record.completed_chunks << "/" << record.total_chunks << " chunks)" << std::endl;
+                        std::cout << "    Status: ";
+                        switch (record.status) {
+                            case TransferStatus::PENDING: std::cout << "PENDING"; break;
+                            case TransferStatus::IN_PROGRESS: std::cout << "IN_PROGRESS"; break;
+                            case TransferStatus::PAUSED: std::cout << "PAUSED"; break;
+                            case TransferStatus::COMPLETED: std::cout << "COMPLETED"; break;
+                            case TransferStatus::FAILED: std::cout << "FAILED"; break;
+                        }
+                        std::cout << std::endl;
+                        if (!record.error_message.empty()) {
+                            std::cout << "    Error: " << record.error_message << std::endl;
+                        }
+                        std::cout << "────────────────────────────────────────────────────" << std::endl;
+                    }
+                }
+                break;
+            }
+            
+            case 13: {  // Resume Transfer
+                auto incomplete = file_transfer_client.GetIncompleteTransfers();
+                
+                if (incomplete.empty()) {
+                    std::cout << "✅ No incomplete transfers to resume." << std::endl;
+                    break;
+                }
+                
+                std::cout << "\n📋 Select transfer to resume:" << std::endl;
+                for (size_t i = 0; i < incomplete.size(); ++i) {
+                    const auto& record = incomplete[i];
+                    double progress = record.total_chunks > 0 
+                        ? (static_cast<double>(record.completed_chunks) / record.total_chunks * 100.0) 
+                        : 0.0;
+                    std::cout << "  [" << (i+1) << "] " << record.file_name 
+                              << " - " << progress << "% complete" << std::endl;
+                }
+                
+                std::cout << "Enter number (1-" << incomplete.size() << "): ";
+                int idx;
+                if (!(std::cin >> idx) || idx < 1 || idx > static_cast<int>(incomplete.size())) {
+                    std::cin.clear();
+                    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+                    std::cout << "❌ Invalid selection!" << std::endl;
+                    break;
+                }
+                std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+                
+                const auto& selected = incomplete[idx - 1];
+                std::cout << "\n📤 Resuming transfer: " << selected.file_name << std::endl;
+                
+                if (file_transfer_client.ResumeTransfer(selected.session_id)) {
+                    std::cout << "\n✅ File transfer resumed and completed successfully!" << std::endl;
+                } else {
+                    std::cout << "\n❌ Failed to resume file transfer!" << std::endl;
                 }
                 break;
             }

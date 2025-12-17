@@ -39,6 +39,9 @@ public:
     std::string GetTestString() const override;
     TestInfo GetTestInfo() const override;
     
+    // 文件传输接口
+    bool SendFile(unsigned char* file_buf, size_t file_size) override;
+    
     // 注册数据变更回调（用于广播）
     void RegisterBoolChangedCallback(BoolChangedCallback callback);
     void RegisterIntChangedCallback(IntChangedCallback callback);

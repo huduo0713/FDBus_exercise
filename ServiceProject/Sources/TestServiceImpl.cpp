@@ -128,3 +128,14 @@ void TestServiceImpl::RegisterStringChangedCallback(StringChangedCallback callba
 void TestServiceImpl::RegisterInfoChangedCallback(InfoChangedCallback callback) {
     m_info_changed_callback = callback;
 }
+
+bool TestServiceImpl::SendFile(unsigned char* file_buf, size_t file_size) {
+    LOG(INFO) << "[TestServiceImpl] SendFile called with size: " << file_size;
+    
+    // 注意：这里只是接口层，实际的文件处理逻辑在 FileTransferHandler 中
+    // TestServiceImpl 只是作为接口转发
+    // 实际的处理会在 TestServer::HandleSendFile 中完成
+    
+    // 这里暂时返回 true，实际逻辑由 TestServer 处理
+    return true;
+}

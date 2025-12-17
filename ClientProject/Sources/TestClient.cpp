@@ -234,6 +234,34 @@ bool TestClient::GetTestInfo(TestInfo& result) {
     return true;
 }
 
+// ==================== 文件传输 ====================
+
+bool TestClient::SendFile(unsigned char* file_buf, size_t file_size) {
+    LOG(INFO) << "[TestClient] SendFile called with size: " << file_size;
+    
+    if (file_buf == nullptr || file_size == 0) {
+        LOG(ERROR) << "[TestClient] Invalid file buffer or size";
+        return false;
+    }
+    
+    // 使用 CFdbSimpleSerializer 添加原始二进制数据
+    CFdbSimpleSerializer serializer;
+    serializer.addRawData(file_buf, file_size);
+    
+    CFdbSimpleDeserializer reply_data;
+    if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_SEND_FILE), serializer, reply_data)) {
+        LOG(ERROR) << "[TestClient] SendFile failed";
+        return false;
+    }
+    
+    uint8_t result_byte;
+    reply_data >> result_byte;
+    bool result = static_cast<bool>(result_byte);
+    
+    LOG(INFO) << "[TestClient] SendFile returns: " << (result ? "success" : "failed");
+    return result;
+}
+
 // ==================== 订阅与广播处理 ====================
 
 void TestClient::SubscribeEvents() {

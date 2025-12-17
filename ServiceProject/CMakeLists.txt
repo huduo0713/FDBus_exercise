@@ -34,6 +34,7 @@ link_directories(${FDBUS_LIB_DIR})
 # 查找依赖库
 find_package(glog REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(OpenSSL REQUIRED)
 
 # 收集源文件
 file(GLOB SERVICE_SOURCES
@@ -42,6 +43,9 @@ file(GLOB SERVICE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestServer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/LogUtil.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/Config.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/SharedMemory.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/MD5Util.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/FileTransferHandler.cpp
 )
 
 # 创建 libtraining.so 动态库
@@ -50,7 +54,10 @@ target_link_libraries(training
     fdbus
     glog::glog
     yaml-cpp
+    OpenSSL::SSL
+    OpenSSL::Crypto
     pthread
+    rt  # for POSIX shared memory
 )
 
 # ==================== 测试配置 ====================

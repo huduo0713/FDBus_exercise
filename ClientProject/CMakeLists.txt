@@ -34,6 +34,9 @@ link_directories(${FDBUS_LIB_DIR})
 # 查找依赖库
 find_package(glog REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(OpenSSL REQUIRED)
+# nlohmann-json 是 header-only 库，直接包含即可
+include_directories(/usr/include/nlohmann)
 
 # 收集源文件
 file(GLOB CLIENT_SOURCES
@@ -42,6 +45,11 @@ file(GLOB CLIENT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestListenerImpl.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/ClientMain.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/Config.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/SharedMemory.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/MD5Util.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TransferJournal.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/ProgressBar.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/FileTransferClient.cpp
 )
 
 # 创建 client 可执行文件
@@ -50,5 +58,8 @@ target_link_libraries(client
     fdbus
     glog::glog
     yaml-cpp
+    OpenSSL::SSL
+    OpenSSL::Crypto
     pthread
+    rt  # for POSIX shared memory
 )

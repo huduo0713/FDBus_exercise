@@ -96,6 +96,11 @@ private:
      */
     void HandleGetInfo(CBaseJob::Ptr& msg_ref);
     
+    /**
+     * @brief 处理 SendFile 方法调用
+     */
+    void HandleSendFile(CBaseJob::Ptr& msg_ref);
+    
     // ==================== 广播函数 ====================
     
     /**

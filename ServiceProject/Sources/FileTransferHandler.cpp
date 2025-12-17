@@ -1,0 +1,218 @@
+#include "FileTransferHandler.h"
+#include <glog/logging.h>
+#include <fstream>
+#include <cstring>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+namespace ipc {
+namespace fdbus {
+
+FileTransferHandler::FileTransferHandler(const std::string& save_dir,
+                                         const std::string& shm_name,
+                                         size_t chunk_size)
+    : m_save_dir(save_dir)
+    , m_shm_name(shm_name)
+    , m_chunk_size(chunk_size) {
+    
+    LOG(INFO) << "FileTransferHandler initialized: save_dir=" << save_dir
+              << ", shm_name=" << shm_name << ", chunk_size=" << chunk_size;
+    
+    // 创建保存目录（如果不存在）
+    mkdir(save_dir.c_str(), 0755);
+    
+    // 打开共享内存（服务端打开，客户端创建）
+    if (!m_shared_memory.Open(shm_name, chunk_size)) {
+        LOG(WARNING) << "Failed to open shared memory, will retry on first transfer";
+    }
+}
+
+FileTransferHandler::~FileTransferHandler() {
+    // 清理所有会话
+    m_sessions.clear();
+    
+    // 关闭共享内存
+    m_shared_memory.Close();
+}
+
+bool FileTransferHandler::StartSession(const std::string& session_id,
+                                      const std::string& file_name,
+                                      size_t file_size,
+                                      const std::string& file_md5) {
+    LOG(INFO) << "Starting file transfer session: " << session_id
+              << ", file=" << file_name << ", size=" << file_size
+              << ", md5=" << file_md5;
+    
+    // 检查是否已存在
+    if (m_sessions.find(session_id) != m_sessions.end()) {
+        LOG(WARNING) << "Session already exists: " << session_id;
+        return false;
+    }
+    
+    // 创建新会话
+    FileTransferSession session;
+    session.session_id = session_id;
+    session.file_name = file_name;
+    session.expected_md5 = file_md5;
+    session.total_size = file_size;
+    session.total_chunks = (file_size + m_chunk_size - 1) / m_chunk_size;
+    session.received_chunks = 0;
+    session.buffer.resize(file_size);
+    session.chunk_status.resize(session.total_chunks, false);
+    
+    m_sessions[session_id] = session;
+    
+    LOG(INFO) << "Session created: total_chunks=" << session.total_chunks;
+    return true;
+}
+
+bool FileTransferHandler::ReceiveChunk(const std::string& session_id,
+                                      size_t chunk_index,
+                                      const unsigned char* data,
+                                      size_t size) {
+    LOG(INFO) << "Receiving chunk: session=" << session_id
+              << ", index=" << chunk_index << ", size=" << size;
+    
+    // 查找会话
+    auto it = m_sessions.find(session_id);
+    if (it == m_sessions.end()) {
+        LOG(ERROR) << "Session not found: " << session_id;
+        return false;
+    }
+    
+    FileTransferSession& session = it->second;
+    
+    // 检查块索引
+    if (chunk_index >= session.total_chunks) {
+        LOG(ERROR) << "Invalid chunk index: " << chunk_index
+                   << ", total_chunks=" << session.total_chunks;
+        return false;
+    }
+    
+    // 检查是否已接收
+    if (session.chunk_status[chunk_index]) {
+        LOG(WARNING) << "Chunk already received: " << chunk_index;
+        return true;  // 重复接收不算错误
+    }
+    
+    // 计算偏移量
+    size_t offset = chunk_index * m_chunk_size;
+    size_t copy_size = std::min(size, session.total_size - offset);
+    
+    // 复制数据到缓冲区
+    std::memcpy(&session.buffer[offset], data, copy_size);
+    
+    // 更新状态
+    session.chunk_status[chunk_index] = true;
+    session.received_chunks++;
+    
+    LOG(INFO) << "Chunk received: " << session.received_chunks
+              << "/" << session.total_chunks;
+    
+    return true;
+}
+
+bool FileTransferHandler::CompleteTransfer(const std::string& session_id) {
+    LOG(INFO) << "Completing file transfer: " << session_id;
+    
+    // 查找会话
+    auto it = m_sessions.find(session_id);
+    if (it == m_sessions.end()) {
+        LOG(ERROR) << "Session not found: " << session_id;
+        return false;
+    }
+    
+    FileTransferSession& session = it->second;
+    
+    // 检查是否所有块都已接收
+    if (session.received_chunks != session.total_chunks) {
+        LOG(ERROR) << "Not all chunks received: " << session.received_chunks
+                   << "/" << session.total_chunks;
+        return false;
+    }
+    
+    // 计算 MD5
+    std::string actual_md5 = MD5Util::CalculateBufferMD5(
+        session.buffer.data(), session.total_size);
+    
+    if (actual_md5.empty()) {
+        LOG(ERROR) << "Failed to calculate MD5";
+        return false;
+    }
+    
+    LOG(INFO) << "MD5 calculated: expected=" << session.expected_md5
+              << ", actual=" << actual_md5;
+    
+    // 校验 MD5
+    if (!MD5Util::CompareMD5(session.expected_md5, actual_md5)) {
+        LOG(ERROR) << "MD5 mismatch! File corrupted.";
+        return false;
+    }
+    
+    // 保存文件
+    std::string file_path = m_save_dir + "/" + session.file_name;
+    if (!SaveFile(file_path, session.buffer.data(), session.total_size)) {
+        LOG(ERROR) << "Failed to save file: " << file_path;
+        return false;
+    }
+    
+    LOG(INFO) << "File transfer completed successfully: " << file_path;
+    
+    // 清理会话
+    m_sessions.erase(it);
+    
+    return true;
+}
+
+void FileTransferHandler::CancelTransfer(const std::string& session_id) {
+    LOG(INFO) << "Canceling file transfer: " << session_id;
+    
+    auto it = m_sessions.find(session_id);
+    if (it != m_sessions.end()) {
+        m_sessions.erase(it);
+        LOG(INFO) << "Session canceled";
+    } else {
+        LOG(WARNING) << "Session not found: " << session_id;
+    }
+}
+
+double FileTransferHandler::GetProgress(const std::string& session_id) const {
+    auto it = m_sessions.find(session_id);
+    if (it == m_sessions.end()) {
+        return -1.0;
+    }
+    
+    const FileTransferSession& session = it->second;
+    if (session.total_chunks == 0) {
+        return 0.0;
+    }
+    
+    return static_cast<double>(session.received_chunks) / session.total_chunks * 100.0;
+}
+
+bool FileTransferHandler::SaveFile(const std::string& file_path,
+                                  const unsigned char* data,
+                                  size_t size) {
+    LOG(INFO) << "Saving file: " << file_path << ", size: " << size;
+    
+    std::ofstream file(file_path, std::ios::binary);
+    if (!file) {
+        LOG(ERROR) << "Failed to open file for writing: " << file_path;
+        return false;
+    }
+    
+    file.write(reinterpret_cast<const char*>(data), size);
+    
+    if (!file) {
+        LOG(ERROR) << "Failed to write file: " << file_path;
+        return false;
+    }
+    
+    file.close();
+    
+    LOG(INFO) << "File saved successfully: " << file_path;
+    return true;
+}
+
+}  // namespace fdbus
+}  // namespace ipc

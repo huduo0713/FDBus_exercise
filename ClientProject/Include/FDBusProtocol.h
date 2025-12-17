@@ -21,7 +21,10 @@ enum class MethodId {
     METHOD_GET_INT = 11,
     METHOD_GET_DOUBLE = 12,
     METHOD_GET_STRING = 13,
-    METHOD_GET_INFO = 14
+    METHOD_GET_INFO = 14,
+    
+    // 文件传输方法
+    METHOD_SEND_FILE = 100
 };
 
 /**

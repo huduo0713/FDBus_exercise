@@ -112,6 +112,14 @@ public:
     bool GetTestInfo(TestInfo& result);
     
     /**
+     * @brief 调用服务端 SendFile（发送文件数据）
+     * @param file_buf 文件缓冲区
+     * @param file_size 文件大小
+     * @return 是否调用成功
+     */
+    bool SendFile(unsigned char* file_buf, size_t file_size);
+    
+    /**
      * @brief 订阅所有事件
      */
     void SubscribeEvents();

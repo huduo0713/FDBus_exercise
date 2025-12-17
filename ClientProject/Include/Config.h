@@ -48,6 +48,20 @@ public:
         LogConfig log;
         ConnectionConfig connection;
     };
+    
+    struct SharedMemoryConfig {
+        std::string name;
+        size_t chunk_size;
+    };
+    
+    struct FileTransferClientConfig {
+        std::string journal_file;
+    };
+    
+    struct FileTransferConfig {
+        SharedMemoryConfig shared_memory;
+        FileTransferClientConfig client;
+    };
 
 public:
     /**
@@ -71,6 +85,11 @@ public:
      * @brief 获取客户端配置
      */
     const ClientConfigData& GetClientConfig() const { return m_client; }
+    
+    /**
+     * @brief 获取文件传输配置
+     */
+    const FileTransferConfig& GetFileTransferConfig() const { return m_file_transfer; }
 
 private:
     ClientConfig();  // 单例模式：私有构造
@@ -99,6 +118,7 @@ private:
 private:
     CommonConfig m_common;
     ClientConfigData m_client;
+    FileTransferConfig m_file_transfer;
     bool m_loaded_from_file;  // 是否从文件加载成功
 };
 

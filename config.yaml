@@ -21,7 +21,7 @@ server:
     max_files: 5                                          # 保留的日志文件数量
   
   # 工作线程数
-  worker_threads: 4
+  worker_threads: 8
 
 # ==================== 客户端配置 ====================
 client:
@@ -35,3 +35,19 @@ client:
   connection:
     retry_interval_ms: 100         # 连接重试间隔（毫秒）
     max_attempts: 30               # 最大连接尝试次数
+
+# ==================== 文件传输配置 ====================
+file_transfer:
+  # 共享内存配置
+  shared_memory:
+    name: "/fdbus_file_transfer"   # 共享内存名称（必须以 / 开头）
+    chunk_size: 1024               # 块大小（字节），固定 1KB
+  
+  # 服务端配置
+  server:
+    save_dir: "/home/linux/dbus_exercise_huduo/received_files"  # 接收文件保存目录
+    journal_file: "/home/linux/dbus_exercise_huduo/received_files/.fdbus_transfer_journal.json"  # 传输日志文件
+  
+  # 客户端配置
+  client:
+    journal_file: "/home/linux/.fdbus_transfer_journal.json"  # 传输日志文件
