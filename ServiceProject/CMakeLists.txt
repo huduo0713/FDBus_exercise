@@ -33,6 +33,7 @@ link_directories(${FDBUS_LIB_DIR})
 
 # 查找依赖库
 find_package(glog REQUIRED)
+find_package(yaml-cpp REQUIRED)
 
 # 收集源文件
 file(GLOB SERVICE_SOURCES
@@ -40,6 +41,7 @@ file(GLOB SERVICE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestServiceImpl.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestServer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/LogUtil.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/Config.cpp
 )
 
 # 创建 libtraining.so 动态库
@@ -47,6 +49,7 @@ add_library(training SHARED ${SERVICE_SOURCES})
 target_link_libraries(training
     fdbus
     glog::glog
+    yaml-cpp
     pthread
 )
 

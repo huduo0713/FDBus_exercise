@@ -33,6 +33,7 @@ link_directories(${FDBUS_LIB_DIR})
 
 # 查找依赖库
 find_package(glog REQUIRED)
+find_package(yaml-cpp REQUIRED)
 
 # 收集源文件
 file(GLOB CLIENT_SOURCES
@@ -40,6 +41,7 @@ file(GLOB CLIENT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestClient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestListenerImpl.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/ClientMain.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/Config.cpp
 )
 
 # 创建 client 可执行文件
@@ -47,5 +49,6 @@ add_executable(client ${CLIENT_SOURCES})
 target_link_libraries(client
     fdbus
     glog::glog
+    yaml-cpp
     pthread
 )

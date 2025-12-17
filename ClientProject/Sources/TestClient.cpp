@@ -4,6 +4,8 @@
 #include <fdbus/CFdbMessage.h>
 #include <cstring>  // for std::memcpy
 #include <unistd.h>  // for usleep
+#include <iostream>  // for std::cout
+#include <iostream>
 
 using namespace ipc::fdbus;
 
@@ -326,4 +328,23 @@ bool TestClient::InvokeSync(FdbMsgCode_t method_id,
     // 解析回复数据
     reply_data.reset(msg->getPayloadBuffer(), msg->getPayloadSize());
     return true;
+}
+
+// ==================== 连接状态回调 ====================
+
+void TestClient::onOnline(const CFdbOnlineInfo &info) {
+    LOG(INFO) << "[TestClient] Connected to server - SessionID: " << info.mSid
+              << ", FirstConnection: " << (info.mFirstOrLast ? "true" : "false");
+    std::cout << "\n✅ Connected to server successfully!" << std::endl;
+}
+
+void TestClient::onOffline(const CFdbOnlineInfo &info) {
+    LOG(WARNING) << "[TestClient] Disconnected from server - SessionID: " << info.mSid
+                 << ", LastConnection: " << (info.mFirstOrLast ? "true" : "false");
+    std::cout << "\n❌ Server disconnected! Exiting client..." << std::endl;
+    
+    // 服务器断开，立即退出进程
+    // std::exit(1) 会让操作系统清理所有资源（内存、文件描述符、套接字等）
+    // 对于客户端程序，这是安全且干净的退出方式
+    std::exit(1);
 }

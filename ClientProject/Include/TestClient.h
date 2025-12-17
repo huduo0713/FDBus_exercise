@@ -122,6 +122,18 @@ protected:
      * @param msg_ref 消息引用
      */
     void onBroadcast(CBaseJob::Ptr& msg_ref) override;
+    
+    /**
+     * @brief 连接成功回调
+     * @param info 连接信息（包含会话ID和是否首次连接）
+     */
+    void onOnline(const CFdbOnlineInfo &info) override;
+    
+    /**
+     * @brief 连接断开回调
+     * @param info 连接信息（包含会话ID和是否最后一个会话）
+     */
+    void onOffline(const CFdbOnlineInfo &info) override;
 
 private:
     ITestListener* m_listener;  ///< 事件监听器

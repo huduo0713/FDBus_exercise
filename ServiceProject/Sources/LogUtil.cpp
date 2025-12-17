@@ -8,8 +8,12 @@
 #include <cstring>
 
 void LogUtil::Init(const char* program_name, const std::string& log_dir) {
-    // 创建日志目录
-    mkdir(log_dir.c_str(), 0755);
+    // 递归创建日志目录（支持多级目录）
+    std::string parent_dir = log_dir.substr(0, log_dir.find_last_of('/'));
+    if (!parent_dir.empty() && parent_dir != ".") {
+        mkdir(parent_dir.c_str(), 0755);  // 创建父目录 ../log
+    }
+    mkdir(log_dir.c_str(), 0755);  // 创建子目录 ../log/client 或 ../log/server
     
     // 初始化 glog
     google::InitGoogleLogging(program_name);

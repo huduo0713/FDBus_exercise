@@ -1,0 +1,37 @@
+# FDBus 项目配置文件
+# 注意：路径相对于配置文件所在目录（项目根目录）
+
+# ==================== 公共配置 ====================
+common:
+  # 服务名称（Server 和 Client 必须匹配）
+  service_name: "TestService"
+  
+  # 连接超时时间（毫秒）
+  connection_timeout_ms: 3000
+  
+  # 重试次数
+  retry_count: 3
+
+# ==================== 服务端配置 ====================
+server:
+  # 日志配置
+  log:
+    path: "/home/linux/dbus_exercise_huduo/log/server"  # 日志目录路径（绝对路径）
+    max_size_mb: 10                                       # 单个日志文件最大大小（MB）
+    max_files: 5                                          # 保留的日志文件数量
+  
+  # 工作线程数
+  worker_threads: 4
+
+# ==================== 客户端配置 ====================
+client:
+  # 日志配置
+  log:
+    path: "/home/linux/dbus_exercise_huduo/log/client"  # 日志目录路径（绝对路径）
+    max_size_mb: 10                # 单个日志文件最大大小（MB）
+    max_files: 5                   # 保留的日志文件数量
+  
+  # 连接配置
+  connection:
+    retry_interval_ms: 100         # 连接重试间隔（毫秒）
+    max_attempts: 30               # 最大连接尝试次数

@@ -59,6 +59,108 @@ dbus_exercise_huduo/
         └── LogUtil.cpp            # 日志工具实现
 ```
 
+## ⚙️ 配置系统
+
+### 配置文件
+
+项目使用统一的 `config.yaml` 配置文件管理所有运行时参数，支持**零硬编码**部署。
+
+**配置文件位置**: `/home/linux/dbus_exercise_huduo/config.yaml`
+
+**配置加载优先级**:
+1. 环境变量 `FDBUS_CONFIG_PATH`（最高优先级，支持容器化部署）
+2. `../../config.yaml`（从 build/ 目录，推荐）
+3. `./config.yaml`（当前目录）
+4. `../config.yaml`（上级目录）
+5. **constexpr 默认值**（编译时常量，兜底保证）
+
+### 配置结构
+
+```yaml
+# 公共配置（Server 和 Client 共享）
+common:
+  service_name: "TestService"          # 服务名称（必须匹配）
+  connection_timeout_ms: 3000          # 连接超时（毫秒）
+  retry_count: 3                       # 重试次数
+
+# 服务端配置
+server:
+  log:
+    path: "/home/linux/dbus_exercise_huduo/log/server"  # 日志路径（绝对路径）
+    max_size_mb: 10                                      # 单个日志文件最大 10MB
+    max_files: 5                                         # 保留最新 5 个日志
+  worker_threads: 4                                      # 工作线程数
+
+# 客户端配置
+client:
+  log:
+    path: "/home/linux/dbus_exercise_huduo/log/client"  # 日志路径（绝对路径）
+    max_size_mb: 10
+    max_files: 5
+  connection:
+    retry_interval_ms: 100             # 连接重试间隔（毫秒）
+    max_attempts: 30                   # 最大连接尝试次数
+```
+
+### 配置修改
+
+**运行时修改**（推荐）：
+```bash
+# 1. 编辑配置文件
+vim /home/linux/dbus_exercise_huduo/config.yaml
+
+# 2. 修改参数（例如增大日志文件）
+server:
+  log:
+    max_size_mb: 20    # 从 10MB 改为 20MB
+    max_files: 10      # 从 5 个改为 10 个
+
+# 3. 重启服务即可生效（无需重新编译）
+```
+
+**环境变量覆盖**（适合容器化部署）：
+```bash
+export FDBUS_CONFIG_PATH=/custom/path/config.yaml
+./server  # 会优先加载环境变量指定的配置
+```
+
+### 默认值保障
+
+如果配置文件加载失败，程序会自动使用 constexpr 默认值（编译时常量）：
+
+| 配置项 | 默认值 |
+|--------|--------|
+| 服务名称 | `"TestService"` |
+| 日志路径（Server） | `/home/linux/dbus_exercise_huduo/log/server` |
+| 日志路径（Client） | `/home/linux/dbus_exercise_huduo/log/client` |
+| 日志文件大小 | 10 MB |
+| 日志文件数量 | 5 个 |
+| 连接超时 | 3000 ms |
+| 连接重试间隔 | 100 ms |
+| 最大重试次数 | 30 次 |
+
+### 配置验证
+
+启动程序后会先输出配置加载信息（标准输出），然后是正常的 glog 日志：
+
+```bash
+# 成功加载配置文件
+[ServerConfig] Loaded configuration from: /home/linux/dbus_exercise_huduo/config.yaml
+I1217 10:55:23.123456  1234 ServerMain.cpp:28] [ServerMain] ========== Server Starting ==========
+I1217 10:55:23.123457  1234 ServerMain.cpp:29] [ServerMain] Service Name: TestService
+I1217 10:55:23.123458  1234 ServerMain.cpp:30] [ServerMain] Log Path: /home/linux/dbus_exercise_huduo/log/server
+I1217 10:55:23.123459  1234 ServerMain.cpp:31] [ServerMain] Worker Threads: 4
+```
+
+如果配置文件加载失败（使用默认值）：
+```bash
+[ServerConfig] Failed to load config file, using default values
+I1217 10:55:23.123456  1234 ServerMain.cpp:28] [ServerMain] ========== Server Starting ==========
+...
+```
+
+**注意**：配置加载信息使用标准输出（`std::cout/cerr`），不依赖 glog，确保在日志系统初始化前就能看到配置状态。
+
 ## 🔧 核心功能
 
 ### 1. ITestService 接口
@@ -1337,11 +1439,26 @@ server.enableEventCache(true);  // 启用事件缓存
 - [x] ClientMain 交互式界面（菜单驱动，10 个操作）
 - [x] client 可执行文件编译（929KB）
 
+**配置系统：**
+- [x] YAML 配置文件支持（统一管理 server/client 配置）
+- [x] 多级配置加载（环境变量 > 相对路径 > 绝对路径默认值）
+- [x] constexpr 默认值兜底（编译时常量）
+- [x] 绝对路径日志配置（不受工作目录影响）
+- [x] 配置加载使用标准输出（避免 glog 初始化顺序问题）
+- [x] 输入合法性验证（Bool 值只接受 0/1，Int/Double 类型检查）
+
+**连接管理：**
+- [x] onOnline/onOffline 回调实现
+- [x] 服务器断开自动退出（std::exit(1)）
+- [x] 连接重试机制（可配置间隔和次数）
+
 **端到端验证：**
 - [x] Server 成功启动并绑定
 - [x] Client 成功连接并订阅事件
 - [x] Set/Get 方法调用正常
 - [x] 事件广播接收正常
+- [x] 数据同步一致性（SetBool 同步到 TestInfo）
+- [x] 服务器断线自动处理
 
 ### 📅 计划中
 - [ ] 文件传输功能（共享内存 + MD5 校验）

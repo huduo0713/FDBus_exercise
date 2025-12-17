@@ -1,6 +1,7 @@
 #include "TestClient.h"
 #include "TestListenerImpl.h"
 #include "LogUtil.h"
+#include "Config.h"
 #include <glog/logging.h>
 #include <fdbus/CBaseWorker.h>
 #include <fdbus/CFdbContext.h>
@@ -10,7 +11,8 @@
 #include <limits>
 
 using namespace ipc::fdbus;
-
+// 全局运行标志（用于检测服务器断开）
+volatile bool g_client_running = true;
 void ShowMenu() {
     std::cout << "\n========== Test Client Menu ==========" << std::endl;
     std::cout << "Set Operations:" << std::endl;
@@ -32,9 +34,18 @@ void ShowMenu() {
 }
 
 int main(int argc, char* argv[]) {
-    // 初始化日志系统
-    LogUtil::Init("client");
+    // 加载配置（优先级：YAML > constexpr 默认值）
+    auto& config = ClientConfig::GetInstance();
+    const auto& common_cfg = config.GetCommonConfig();
+    const auto& client_cfg = config.GetClientConfig();
+    
+    // 初始化日志系统（使用配置文件中的路径）
+    LogUtil::Init("client", client_cfg.log.path);
     LOG(INFO) << "[ClientMain] ========== Client Starting ==========";
+    LOG(INFO) << "[ClientMain] Service Name: " << common_cfg.service_name;
+    LOG(INFO) << "[ClientMain] Log Path: " << client_cfg.log.path;
+    LOG(INFO) << "[ClientMain] Connection Retry Interval: " << client_cfg.connection.retry_interval_ms << "ms";
+    LOG(INFO) << "[ClientMain] Max Connection Attempts: " << client_cfg.connection.max_attempts;
     
     // 启动 FDBus 上下文
     FDB_CONTEXT->start();
@@ -56,25 +67,38 @@ int main(int argc, char* argv[]) {
         client.SetListener(&listener);
         
         // 连接到服务器（使用 svc:// 协议）
-        const char* server_name = "TestService";
+        const char* server_name = common_cfg.service_name.c_str();
         std::string server_url = std::string(FDB_URL_SVC) + server_name;
         client.connect(server_url.c_str());
         LOG(INFO) << "[ClientMain] Connecting to server: " << server_url;
         
-        // 等待连接建立
+        // 等待连接建立（使用配置的超时参数）
         std::cout << "Waiting for connection to server..." << std::endl;
-        sleep(3);
+        int retry_interval_us = client_cfg.connection.retry_interval_ms * 1000;
+        for (int i = 0; i < client_cfg.connection.max_attempts; ++i) {
+            if (client.connected()) {
+                break;
+            }
+            usleep(retry_interval_us);
+        }
+        
+        if (!client.connected()) {
+            std::cerr << "❌ Failed to connect to server after " 
+                      << (client_cfg.connection.max_attempts * client_cfg.connection.retry_interval_ms / 1000.0) 
+                      << " seconds!" << std::endl;
+            LOG(ERROR) << "[ClientMain] Connection timeout";
+            return 1;
+        }
         
         // 订阅所有广播事件
         client.SubscribeEvents();
         
-        std::cout << "\n✅ Connected to server!" << std::endl;
         std::cout << "📢 Event notifications will appear automatically when data changes." << std::endl;
         std::cout << "📝 Note: Event messages may appear between menu prompts.\n" << std::endl;
         
         // 主循环：显示菜单并处理用户输入
         bool running = true;
-        while (running) {
+        while (running && g_client_running) {
         ShowMenu();
         
         int choice;
@@ -88,7 +112,16 @@ int main(int argc, char* argv[]) {
             case 1: {  // Set Bool
                 std::cout << "Enter bool value (0/1): ";
                 int value;
-                std::cin >> value;
+                if (!(std::cin >> value)) {
+                    std::cin.clear();
+                    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+                    std::cout << "❌ Invalid input! Please enter a number." << std::endl;
+                    break;
+                }
+                if (value != 0 && value != 1) {
+                    std::cout << "❌ Invalid value! Please enter 0 or 1." << std::endl;
+                    break;
+                }
                 bool result = client.SetTestBool(value != 0);
                 std::cout << "Result: " << (result ? "✅ Success" : "❌ Failed") << std::endl;
                 break;
@@ -97,7 +130,12 @@ int main(int argc, char* argv[]) {
             case 2: {  // Set Int
                 std::cout << "Enter int value: ";
                 int value;
-                std::cin >> value;
+                if (!(std::cin >> value)) {
+                    std::cin.clear();
+                    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+                    std::cout << "❌ Invalid input! Please enter a valid integer." << std::endl;
+                    break;
+                }
                 bool result = client.SetTestInt(value);
                 std::cout << "Result: " << (result ? "✅ Success" : "❌ Failed") << std::endl;
                 break;
@@ -106,7 +144,12 @@ int main(int argc, char* argv[]) {
             case 3: {  // Set Double
                 std::cout << "Enter double value: ";
                 double value;
-                std::cin >> value;
+                if (!(std::cin >> value)) {
+                    std::cin.clear();
+                    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+                    std::cout << "❌ Invalid input! Please enter a valid number." << std::endl;
+                    break;
+                }
                 bool result = client.SetTestDouble(value);
                 std::cout << "Result: " << (result ? "✅ Success" : "❌ Failed") << std::endl;
                 break;
@@ -125,14 +168,29 @@ int main(int argc, char* argv[]) {
                 TestInfo info;
                 std::cout << "Enter bool value (0/1): ";
                 int bool_val;
-                std::cin >> bool_val;
+                if (!(std::cin >> bool_val) || (bool_val != 0 && bool_val != 1)) {
+                    std::cin.clear();
+                    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+                    std::cout << "❌ Invalid bool value! Please enter 0 or 1." << std::endl;
+                    break;
+                }
                 info.bool_param = (bool_val != 0);
                 
                 std::cout << "Enter int value: ";
-                std::cin >> info.int_param;
+                if (!(std::cin >> info.int_param)) {
+                    std::cin.clear();
+                    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+                    std::cout << "❌ Invalid int value!" << std::endl;
+                    break;
+                }
                 
                 std::cout << "Enter double value: ";
-                std::cin >> info.double_param;
+                if (!(std::cin >> info.double_param)) {
+                    std::cin.clear();
+                    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+                    std::cout << "❌ Invalid double value!" << std::endl;
+                    break;
+                }
                 
                 std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
                 std::cout << "Enter string value: ";
@@ -207,6 +265,12 @@ int main(int argc, char* argv[]) {
                 std::cout << "❌ Invalid choice, please try again." << std::endl;
                 break;
         }
+        }
+        
+        // 检查是否因为服务器断开而退出
+        if (!g_client_running) {
+            std::cout << "\n⚠️  Exiting due to server disconnection..." << std::endl;
+            LOG(WARNING) << "[ClientMain] Exiting due to server disconnection";
         }
         
         // 清理资源
