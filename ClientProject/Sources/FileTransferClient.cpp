@@ -6,6 +6,8 @@
 #include <sys/stat.h>
 #include <libgen.h>
 #include <fdbus/CFdbSimpleSerializer.h>
+#include <chrono>
+#include <iostream>
 
 namespace ipc {
 namespace fdbus {
@@ -143,9 +145,12 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
     record.last_update_time = std::time(nullptr);
     m_journal.UpdateRecord(session_id, record);
     
-    // 创建进度条
-    ProgressBar progress(total_chunks, "Sending " + file_name);
-    progress.Update(start_chunk);
+    // 记录开始时间用于计算速度
+    auto start_time = std::chrono::high_resolution_clock::now();
+    
+    // 注释掉进度条以测试性能
+    // ProgressBar progress(total_chunks, "Sending " + file_name);
+    // progress.Update(start_chunk);
     
     // 批量分块发送
     bool success = true;
@@ -186,15 +191,25 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
         record.last_update_time = std::time(nullptr);
         m_journal.UpdateRecord(session_id, record);
         
-        // 更新进度条
-        progress.Update(batch_start + batch_count);
+        // 注释掉进度条更新以测试性能
+        // progress.Update(batch_start + batch_count);
     }
     
     m_is_transferring = false;
     
+    // 计算传输速度
+    auto end_time = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
+    double seconds = duration.count() / 1000.0;
+    double speed_mbps = (actual_size / (1024.0 * 1024.0)) / seconds;
+    
     if (success) {
-        // 完成传输
-        progress.Complete();
+        // 完成传输，输出速度
+        // progress.Complete();
+        std::cout << "\n✅ Transfer completed: " << file_name 
+                  << " (" << (actual_size / (1024.0 * 1024.0)) << " MB)"
+                  << " in " << seconds << " seconds"
+                  << " | Speed: " << speed_mbps << " MB/s" << std::endl;
         
         record.status = TransferStatus::COMPLETED;
         record.last_update_time = std::time(nullptr);
