@@ -11,10 +11,21 @@
 #include <string>
 #include <limits>
 #include <vector>
+#include <signal.h>
+#include <cstdlib>
 
 using namespace ipc::fdbus;
 // 全局运行标志（用于检测服务器断开）
 volatile bool g_client_running = true;
+
+// 信号处理函数：优雅退出以触发atexit
+void SignalHandler(int signal) {
+    if (signal == SIGINT || signal == SIGTERM) {
+        LOG(WARNING) << "[ClientMain] Received signal " << signal << ", exiting gracefully...";
+        g_client_running = false;
+        std::exit(0);  // 触发atexit回调，ForceSave会判断是否需要保存
+    }
+}
 void ShowMenu() {
     std::cout << "\n========== Test Client Menu ==========" << std::endl;
     std::cout << "Set Operations:" << std::endl;
@@ -50,6 +61,11 @@ int main(int argc, char* argv[]) {
     LOG(INFO) << "[ClientMain] ========== Client Starting ==========";
     LOG(INFO) << "[ClientMain] Service Name: " << common_cfg.service_name;
     LOG(INFO) << "[ClientMain] Log Path: " << client_cfg.log.path;
+    
+    // 注册信号处理器（支持断点续传）
+    signal(SIGINT, SignalHandler);
+    signal(SIGTERM, SignalHandler);
+    LOG(INFO) << "[ClientMain] Signal handlers registered for graceful shutdown";
     LOG(INFO) << "[ClientMain] Connection Retry Interval: " << client_cfg.connection.retry_interval_ms << "ms";
     LOG(INFO) << "[ClientMain] Max Connection Attempts: " << client_cfg.connection.max_attempts;
     

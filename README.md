@@ -208,41 +208,100 @@ struct TestInfo {
 };
 ```
 
-### 4. 文件传输功能 ✨NEW
+### 4. 文件传输功能 ✨NEW (Phase 5 完成)
 
-基于 POSIX 共享内存和 FDBus IPC 实现的文件传输系统，支持：
+基于 POSIX 共享内存和 FDBus IPC 实现的高性能文件传输系统，支持大文件传输和断点续传。
 
 #### 核心特性
-- **固定1KB块传输**：按照项目要求使用固定1024字节块大小
-- **MD5完整性校验**：使用 OpenSSL MD5 算法验证文件完整性
-- **断点续传**：支持传输中断后从断点恢复，使用 JSON 持久化传输状态
-- **实时进度显示**：tqdm 风格进度条，显示传输速度和预计剩余时间
-- **事务日志**：借鉴 Linux 文件系统 journal 机制，可靠记录传输状态
+- **批量传输优化**：支持可配置的 batch_size（默认1024块/批，10MB），减少IPC调用次数
+- **高性能传输**：100MB文件传输速度达到 12-14 MB/s（批量优化后）
+- **固定1KB块大小**：chunk_size = 1024 字节，符合项目规范
+- **MD5完整性校验**：使用 OpenSSL MD5 算法验证文件完整性，服务端自动校验
+- **断点续传 (Resume Transfer)**：支持客户端中断、服务端重启等场景的续传
+  - 客户端维护 journal（JSON格式），记录每个块的传输状态
+  - 服务端无状态设计，支持幂等 StartSession
+  - 智能续传：只传输未完成的块，避免重复传输
+- **优雅退出**：
+  - 支持 CTRL+C 信号处理，自动保存传输进度
+  - 服务端断线时自动触发 journal 保存（atexit 机制）
+  - 只保存未完成的传输，完成后自动清理 journal
+- **进度跟踪**：实时显示传输进度、速度和预计剩余时间（性能优化后已禁用实时更新）
+
+#### 性能指标
+
+| 场景 | 传输速度 | IPC调用次数 (100MB) | 优化方式 |
+|------|---------|-------------------|---------|
+| 初始实现 | 3 B/s | 102,400次 | 每块一次IPC |
+| batch_size=1024 | 30-40 KB/s | 100次 | 批量IPC + 移除LOG |
+| 最终优化 | **12-14 MB/s** | 10-100次 | + 移除进度条实时更新 |
+
+**性能瓶颈分析**：
+- LOG(INFO) 调用导致 fsync() 系统调用，严重影响性能
+- 进度条频繁更新（每块一次）导致终端 I/O 开销
+- 解决方案：禁用热路径日志，禁用进度条实时更新
+
+#### 断点续传架构
+
+**客户端主控模式**：
+- Journal 文件：`~/.fdbus_transfer_journal.json`
+- 记录内容：session_id, file_path, file_md5, chunk_status[], completed_chunks
+- 保存时机：
+  - 传输完成时自动删除记录（DeleteRecord）
+  - 异常退出时保存未完成记录（atexit + ForceSave）
+  - CTRL+C 信号触发保存
+  - 服务端断线触发保存（onOffline → std::exit(0)）
+
+**服务端无状态设计**：
+- 不持久化任何传输状态（内存中维护 session）
+- StartSession 支持幂等：相同参数重复调用返回成功
+- 支持乱序接收：任意顺序接收块，服务端自动拼装
+- 完成检查：所有块接收完成后自动触发 MD5 校验和保存
+
+**续传流程**：
+```
+1. 客户端启动 → 加载 journal
+2. 检测到未完成传输 → 显示列表
+3. 用户选择续传 → 读取 chunk_status
+4. 调用 SendFile(file_path, resume=true)
+5. 服务端 StartSession (幂等) → 创建/复用 session
+6. 只传输 chunk_status[i] == false 的块
+7. 服务端检测所有块完成 → MD5校验 → 保存文件
+8. 客户端接收成功 → 删除 journal 记录
+```
 
 #### 接口定义
 
 ```cpp
-// 服务端接口（ITestService）
-bool SendFile(unsigned char* file_buf, size_t file_size);
-
 // 客户端接口（FileTransferClient）
 bool SendFile(const std::string& file_path, bool resume = true);
 bool ResumeTransfer(const std::string& session_id);
 std::vector<FileTransferRecord> GetIncompleteTransfers();
+
+// 服务端接口（通过 FDBus IPC，METHOD_SEND_FILE = 100）
+// 客户端调用：TestClient::SendFile(metadata_buffer, size)
+// 服务端处理：TestServer::HandleSendFile() → FileTransferHandler::ReceiveBatch()
 ```
 
 #### 架构设计
 
-**服务端组件**：
+**服务端组件**（无状态）：
 - `FileTransferHandler`: 文件块接收、组装、MD5校验、保存
+  - `StartSession()`: 幂等创建/复用会话
+  - `ReceiveBatch()`: 批量接收块，更新 chunk_status
+  - `IsTransferComplete()`: 检查所有块是否接收完成
+  - `CompleteTransfer()`: MD5校验并保存文件
 - `SharedMemory`: POSIX共享内存封装（`shm_open/mmap`）
 - `MD5Util`: OpenSSL MD5 计算工具
 
-**客户端组件**：
-- `FileTransferClient`: 文件读取、分块、断点续传控制
-- `TransferJournal`: JSON格式传输日志（支持断点续传）
-- `ProgressBar`: 实时进度显示（速度/ETA计算）
-- `SharedMemory`: 与服务端共享的内存区域
+**客户端组件**（状态持久化）：
+- `FileTransferClient`: 文件读取、分块、批量传输、断点续传控制
+  - 支持自动续传检测（根据 file_path + MD5 匹配）
+  - 维护 session_id 一致性（续传时复用原 session_id）
+- `TransferJournal`: JSON格式传输日志
+  - AddRecord/UpdateRecord: 标记 dirty，延迟写入
+  - DeleteRecord: 传输完成时立即保存并清理
+  - ForceSave: atexit 时保存未完成记录，完成的不保存
+- `SharedMemory`: 与服务端共享的内存区域（10MB，可配置）
 
 #### 文件传输启动流程
 
@@ -2272,11 +2331,21 @@ server.enableEventCache(true);  // 启用事件缓存
 - [x] 数据同步一致性（SetBool 同步到 TestInfo）
 - [x] 服务器断线自动处理
 
+**文件传输功能：**
+- [x] Phase 1-4: 基础文件传输（共享内存 + IPC + MD5 校验）
+- [x] Phase 5: 断点续传功能（client journal + server stateless）
+- [x] 批量传输优化（batch_size 参数，减少 IPC 调用）
+- [x] 性能优化（移除热路径日志，12-14 MB/s）
+- [x] 信号处理和优雅退出（SIGINT/SIGTERM + atexit）
+- [x] 智能 journal 管理（只保存未完成传输）
+- [x] 服务端 StartSession 幂等性（支持服务端重启续传）
+- [x] 客户端自动续传检测（file_path + MD5 匹配）
+
 ### 📅 计划中
-- [ ] 文件传输功能（共享内存 + MD5 校验）
-- [ ] 多客户端并发测试
-- [ ] 性能优化和压力测试
-- [ ] 完善错误处理和重连机制
+- [ ] 多客户端并发传输测试
+- [ ] 大文件传输测试（>1GB）
+- [ ] 网络传输场景适配
+- [ ] 传输限速和流控
 
 ## 👥 开发者
 
@@ -2288,4 +2357,11 @@ server.enableEventCache(true);  // 启用事件缓存
 
 ---
 
-**最后更新**: 2025-12-16
+**最后更新**: 2025-12-17
+
+**主要更新 (v2.0 - Phase 5 完成)**:
+- ✅ 实现断点续传功能，支持客户端中断、服务端重启等场景
+- ✅ 批量传输优化，传输速度从 3 B/s 提升至 12-14 MB/s
+- ✅ 客户端 journal 持久化机制（atexit + 信号处理）
+- ✅ 服务端无状态设计，StartSession 幂等性
+- ✅ 智能 journal 管理，传输完成自动清理

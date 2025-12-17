@@ -47,11 +47,13 @@ public:
      * @param shm_name 共享内存名称
      * @param chunk_size 块大小（字节）
      * @param batch_size 每批传输的块数
+     * @param journal_file 传输日志文件路径
      */
     FileTransferHandler(const std::string& save_dir,
                        const std::string& shm_name,
                        size_t chunk_size,
-                       size_t batch_size);
+                       size_t batch_size,
+                       const std::string& journal_file = "");
     
     /**
      * @brief 析构函数
@@ -96,6 +98,13 @@ public:
                      size_t batch_count);
     
     /**
+     * @brief 检查传输是否完成（所有块都已接收）
+     * @param session_id 会话 ID
+     * @return 是否完成
+     */
+    bool IsTransferComplete(const std::string& session_id) const;
+    
+    /**
      * @brief 完成文件传输（校验并保存）
      * @param session_id 会话 ID
      * @return 是否成功
@@ -120,7 +129,7 @@ private:
     std::string m_shm_name;                              ///< 共享内存名称
     size_t m_chunk_size;                                 ///< 块大小
     size_t m_batch_size;                                 ///< 每批传输的块数
-    std::map<std::string, FileTransferSession> m_sessions;  ///< 会话映射
+    std::map<std::string, FileTransferSession> m_sessions;  ///< 会话映射（内存中，无持久化）
     SharedMemory m_shared_memory;                        ///< 共享内存对象
     
     /**

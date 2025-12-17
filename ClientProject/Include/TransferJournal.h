@@ -128,10 +128,21 @@ public:
      * @return 会话 ID
      */
     static std::string GenerateSessionId();
+    
+    /**
+     * @brief 标记为有未保存的更改
+     */
+    void SetDirty();
+    
+    /**
+     * @brief 强制保存（用于异常退出时的atexit回调）
+     */
+    void ForceSave();
 
 private:
     std::string m_journal_file;                           ///< 日志文件路径
     std::vector<FileTransferRecord> m_records;            ///< 传输记录列表
+    bool m_dirty;                                         ///< 是否有未保存的更改
     
     /**
      * @brief 将 TransferStatus 转换为字符串

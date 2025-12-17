@@ -11,16 +11,18 @@ namespace fdbus {
 FileTransferHandler::FileTransferHandler(const std::string& save_dir,
                                          const std::string& shm_name,
                                          size_t chunk_size,
-                                         size_t batch_size)
+                                         size_t batch_size,
+                                         const std::string& journal_file)
     : m_save_dir(save_dir)
     , m_shm_name(shm_name)
     , m_chunk_size(chunk_size)
     , m_batch_size(batch_size) {
     
     size_t shm_size = chunk_size * batch_size;  // 共享内存大小 = 块大小 × 批量大小
-    LOG(INFO) << "FileTransferHandler initialized: save_dir=" << save_dir
+    LOG(INFO) << "FileTransferHandler initialized (stateless receiver): save_dir=" << save_dir
               << ", shm_name=" << shm_name << ", chunk_size=" << chunk_size
               << ", batch_size=" << batch_size << ", shm_size=" << shm_size;
+    LOG(INFO) << "Server-side journal disabled - client controls resume logic";
     
     // 创建保存目录（如果不存在）
     mkdir(save_dir.c_str(), 0755);
@@ -47,13 +49,22 @@ bool FileTransferHandler::StartSession(const std::string& session_id,
               << ", file=" << file_name << ", size=" << file_size
               << ", md5=" << file_md5;
     
-    // 检查是否已存在
-    if (m_sessions.find(session_id) != m_sessions.end()) {
-        LOG(WARNING) << "Session already exists: " << session_id;
-        return false;
+    // 检查是否已存在会话（幂等性：如果已存在且参数一致，返回成功）
+    auto it = m_sessions.find(session_id);
+    if (it != m_sessions.end()) {
+        const auto& existing = it->second;
+        if (existing.file_name == file_name && 
+            existing.expected_md5 == file_md5 && 
+            existing.total_size == file_size) {
+            LOG(INFO) << "Session already exists with matching parameters, continuing: " << session_id;
+            return true;  // 幂等：参数一致，返回成功
+        } else {
+            LOG(ERROR) << "Session exists but parameters mismatch: " << session_id;
+            return false;
+        }
     }
     
-    // 创建新会话
+    // 创建新会话（服务端重启后的情况）
     FileTransferSession session;
     session.session_id = session_id;
     session.file_name = file_name;
@@ -167,9 +178,19 @@ bool FileTransferHandler::ReceiveBatch(const std::string& session_id,
         }
     }
     
-    // 移除热路径日志以提升性能
+    // 服务端无状态，不记录journal（客户端负责断点续传）
     
     return true;
+}
+
+bool FileTransferHandler::IsTransferComplete(const std::string& session_id) const {
+    auto it = m_sessions.find(session_id);
+    if (it == m_sessions.end()) {
+        return false;
+    }
+    
+    const auto& session = it->second;
+    return session.received_chunks == session.total_chunks;
 }
 
 bool FileTransferHandler::CompleteTransfer(const std::string& session_id) {
@@ -218,7 +239,7 @@ bool FileTransferHandler::CompleteTransfer(const std::string& session_id) {
     
     LOG(INFO) << "File transfer completed successfully: " << file_path;
     
-    // 清理会话
+    // 清理会话（服务端无状态，不记录journal）
     m_sessions.erase(it);
     
     return true;

@@ -8,9 +8,20 @@
 #include <fdbus/CFdbSimpleSerializer.h>
 #include <chrono>
 #include <iostream>
+#include <cstdlib>  // for atexit
 
 namespace ipc {
 namespace fdbus {
+
+// 全局指针用于atexit回调
+static TransferJournal* g_journal = nullptr;
+
+// atexit回调函数：异常退出时保存日志
+static void OnAbnormalExit() {
+    if (g_journal) {
+        g_journal->ForceSave();
+    }
+}
 
 FileTransferClient::FileTransferClient(TestClient* client,
                                       const std::string& shm_name,
@@ -32,6 +43,15 @@ FileTransferClient::FileTransferClient(TestClient* client,
     // 加载传输日志
     m_journal.Load();
     
+    // 注册atexit回调，异常退出时保存断点续传日志
+    g_journal = &m_journal;
+    static bool atexit_registered = false;
+    if (!atexit_registered) {
+        std::atexit(OnAbnormalExit);
+        atexit_registered = true;
+        LOG(INFO) << "Registered atexit callback for journal save on abnormal exit";
+    }
+    
     // 创建共享内存（大小为批量传输所需）
     if (!m_shared_memory.Create(shm_name, shm_size)) {
         LOG(WARNING) << "Failed to create shared memory, will retry on first transfer";
@@ -39,6 +59,12 @@ FileTransferClient::FileTransferClient(TestClient* client,
 }
 
 FileTransferClient::~FileTransferClient() {
+    // 在析构前保存journal（如果有未完成的传输）
+    if (g_journal == &m_journal) {
+        m_journal.ForceSave();
+        g_journal = nullptr;  // 清除全局指针，防止atexit访问已析构对象
+    }
+    
     // 清理共享内存
     m_shared_memory.Destroy();
 }
@@ -90,6 +116,7 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
     FileTransferRecord record;
     std::string session_id;
     size_t start_chunk = 0;
+    bool is_resume = false;
     
     if (resume) {
         // 查找相同文件的未完成传输
@@ -97,17 +124,18 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
         for (const auto& r : incomplete) {
             if (r.file_path == file_path && r.file_md5 == file_md5) {
                 record = r;
-                session_id = r.session_id;
+                session_id = r.session_id;  // 保持旧session_id
                 start_chunk = r.completed_chunks;
-                LOG(INFO) << "Resuming transfer: session=" << session_id
+                is_resume = true;
+                LOG(INFO) << "Found incomplete transfer: session=" << session_id
                          << ", completed_chunks=" << start_chunk;
                 break;
             }
         }
     }
     
-    // 如果没有找到可恢复的传输，创建新会话
-    if (session_id.empty()) {
+    // 如果不是续传，创建新会话
+    if (!is_resume) {
         session_id = TransferJournal::GenerateSessionId();
         
         record.session_id = session_id;
@@ -129,6 +157,12 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
         }
         
         LOG(INFO) << "Created new transfer session: " << session_id;
+    } else {
+        // 续传时更新时间戳即可
+        record.last_update_time = std::time(nullptr);
+        m_journal.UpdateRecord(session_id, record);
+        
+        LOG(INFO) << "Resuming transfer session: " << session_id;
     }
     
     m_is_transferring = true;
@@ -183,13 +217,13 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
             break;
         }
         
-        // 更新记录
+        // 更新记录（仅内存中更新，不写入磁盘，利用atexit机制保证异常退出时保存）
         for (size_t i = 0; i < batch_count; ++i) {
             record.chunk_status[batch_start + i] = true;
         }
         record.completed_chunks = batch_start + batch_count;
         record.last_update_time = std::time(nullptr);
-        m_journal.UpdateRecord(session_id, record);
+        m_journal.UpdateRecord(session_id, record);  // 只在内存中更新，设置dirty标志
         
         // 注释掉进度条更新以测试性能
         // progress.Update(batch_start + batch_count);
@@ -211,9 +245,8 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
                   << " in " << seconds << " seconds"
                   << " | Speed: " << speed_mbps << " MB/s" << std::endl;
         
-        record.status = TransferStatus::COMPLETED;
-        record.last_update_time = std::time(nullptr);
-        m_journal.UpdateRecord(session_id, record);
+        // 传输成功，删除journal记录（清空断点续传日志）
+        m_journal.DeleteRecord(session_id);
         
         LOG(INFO) << "File transfer completed successfully: " << file_path;
         return true;

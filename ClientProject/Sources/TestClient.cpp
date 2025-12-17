@@ -377,10 +377,9 @@ void TestClient::onOnline(const CFdbOnlineInfo &info) {
 void TestClient::onOffline(const CFdbOnlineInfo &info) {
     LOG(WARNING) << "[TestClient] Disconnected from server - SessionID: " << info.mSid
                  << ", LastConnection: " << (info.mFirstOrLast ? "true" : "false");
-    std::cout << "\n❌ Server disconnected! Exiting client..." << std::endl;
+    std::cout << "\n❌ Server disconnected! Saving transfer progress and exiting..." << std::endl;
     
-    // 服务器断开，立即退出进程
-    // std::exit(1) 会让操作系统清理所有资源（内存、文件描述符、套接字等）
-    // 对于客户端程序，这是安全且干净的退出方式
-    std::exit(1);
+    // 服务器断开，正常退出进程以触发atexit保存断点续传进度
+    // std::exit(0) 会触发atexit回调，保存未完成的传输记录
+    std::exit(0);
 }

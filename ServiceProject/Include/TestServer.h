@@ -33,11 +33,13 @@ public:
      * @param shm_name 共享内存名称
      * @param chunk_size 块大小
      * @param batch_size 每批传输的块数
+     * @param journal_file 传输日志文件
      */
     void InitFileTransferHandler(const std::string& save_dir,
                                  const std::string& shm_name,
                                  size_t chunk_size,
-                                 size_t batch_size);
+                                 size_t batch_size,
+                                 const std::string& journal_file = "");
     
     /**
      * @brief 析构函数

@@ -46,6 +46,7 @@ file(GLOB SERVICE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/SharedMemory.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/MD5Util.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/FileTransferHandler.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TransferJournal.cpp
 )
 
 # 创建 libtraining.so 动态库

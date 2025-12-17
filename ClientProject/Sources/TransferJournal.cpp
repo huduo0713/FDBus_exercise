@@ -3,6 +3,7 @@
 #include <fstream>
 #include <sstream>
 #include <iomanip>
+#include <iostream>
 #include <algorithm>
 #include <random>
 #include <nlohmann/json.hpp>
@@ -13,7 +14,8 @@ namespace ipc {
 namespace fdbus {
 
 TransferJournal::TransferJournal(const std::string& journal_file)
-    : m_journal_file(journal_file) {
+    : m_journal_file(journal_file)
+    , m_dirty(false) {
     LOG(INFO) << "TransferJournal initialized with file: " << journal_file;
 }
 
@@ -78,7 +80,13 @@ bool TransferJournal::Save() {
         j["version"] = "1.0";
         j["records"] = json::array();
         
+        size_t incomplete_count = 0;
         for (const auto& record : m_records) {
+            // 只保存未完成的传输记录
+            if (record.status == TransferStatus::COMPLETED) {
+                continue;
+            }
+            
             json record_json;
             record_json["session_id"] = record.session_id;
             record_json["file_path"] = record.file_path;
@@ -94,6 +102,14 @@ bool TransferJournal::Save() {
             record_json["chunk_status"] = record.chunk_status;
             
             j["records"].push_back(record_json);
+            incomplete_count++;
+        }
+        
+        // 如果没有未完成的记录，删除journal文件
+        if (incomplete_count == 0) {
+            std::remove(m_journal_file.c_str());
+            LOG(INFO) << "No incomplete transfers, journal file removed";
+            return true;
         }
         
         std::ofstream file(m_journal_file);
@@ -104,7 +120,7 @@ bool TransferJournal::Save() {
         
         file << std::setw(4) << j << std::endl;
         
-        LOG(INFO) << "Saved " << m_records.size() << " transfer records";
+        LOG(INFO) << "Saved " << incomplete_count << " incomplete transfer records";
         return true;
         
     } catch (const std::exception& e) {
@@ -128,24 +144,23 @@ bool TransferJournal::AddRecord(const FileTransferRecord& record) {
     }
     
     m_records.push_back(record);
-    return Save();
+    m_dirty = true;  // 只标记为脏，不立即保存
+    return true;
 }
 
 bool TransferJournal::UpdateRecord(const std::string& session_id, const FileTransferRecord& record) {
-    LOG(INFO) << "Updating transfer record: " << session_id;
-    
     auto it = std::find_if(m_records.begin(), m_records.end(),
                            [&session_id](const FileTransferRecord& r) {
                                return r.session_id == session_id;
                            });
     
     if (it == m_records.end()) {
-        LOG(WARNING) << "Record not found: " << session_id;
         return false;
     }
     
     *it = record;
-    return Save();
+    m_dirty = true;  // 只标记为脏，不立即保存
+    return true;
 }
 
 bool TransferJournal::GetRecord(const std::string& session_id, FileTransferRecord& record) const {
@@ -176,7 +191,8 @@ bool TransferJournal::DeleteRecord(const std::string& session_id) {
     }
     
     m_records.erase(it);
-    return Save();
+    m_dirty = false;  // 正常完成，清除dirty标志
+    return Save();  // 正常完成时立即保存（清空日志文件）
 }
 
 std::vector<FileTransferRecord> TransferJournal::GetIncompleteRecords() const {
@@ -260,6 +276,33 @@ TransferStatus TransferJournal::StringToStatus(const std::string& str) {
     if (str == "COMPLETED") return TransferStatus::COMPLETED;
     if (str == "FAILED") return TransferStatus::FAILED;
     return TransferStatus::PENDING;
+}
+
+void TransferJournal::SetDirty() {
+    m_dirty = true;
+}
+
+void TransferJournal::ForceSave() {
+    // 检查是否有未完成的传输记录
+    if (!m_dirty || m_records.empty()) {
+        return;
+    }
+    
+    size_t incomplete_count = 0;
+    for (const auto& record : m_records) {
+        if (record.status != TransferStatus::COMPLETED) {
+            incomplete_count++;
+        }
+    }
+    
+    if (incomplete_count > 0) {
+        std::cout << "\n\n⚠️  Interrupted! Saving " << incomplete_count << " incomplete transfer(s)..." << std::endl;
+        LOG(WARNING) << "Abnormal exit detected, force saving " << incomplete_count << " incomplete transfer records";
+        Save();
+        m_dirty = false;
+    } else {
+        LOG(INFO) << "All transfers completed, no need to save journal";
+    }
 }
 
 }  // namespace fdbus

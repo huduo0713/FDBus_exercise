@@ -42,13 +42,13 @@ file_transfer:
   shared_memory:
     name: "/fdbus_file_transfer"   # 共享内存名称（必须以 / 开头）
     chunk_size: 1024               # 单个块大小（字节），固定 1KB
-    batch_size: 10240               # 每批传输的块数（1024块 = 1MB）
+    batch_size: 10               # 每批传输的块数（1024块 = 1MB）
   
   # 服务端配置
   server:
     save_dir: "/home/linux/dbus_exercise_huduo/received_files"  # 接收文件保存目录
-    journal_file: "/home/linux/dbus_exercise_huduo/received_files/.fdbus_transfer_journal.json"  # 传输日志文件
+    journal_file: "/home/linux/dbus_exercise_huduo/received_files/.fdbus_transfer_journal.json"  # 保留配置项（兼容性，服务端实际不使用）
   
   # 客户端配置
   client:
-    journal_file: "/home/linux/.fdbus_transfer_journal.json"  # 传输日志文件
+    journal_file: "/home/linux/.fdbus_transfer_journal.json"  # 断点续传日志（Ctrl+C或服务端掉线时保存）

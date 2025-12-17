@@ -19,13 +19,14 @@ TestServer::~TestServer() {
 void TestServer::InitFileTransferHandler(const std::string& save_dir,
                                          const std::string& shm_name,
                                          size_t chunk_size,
-                                         size_t batch_size) {
+                                         size_t batch_size,
+                                         const std::string& journal_file) {
     m_shm_name = shm_name;
     m_chunk_size = chunk_size;
-    m_file_handler = std::make_unique<FileTransferHandler>(save_dir, shm_name, chunk_size, batch_size);
+    m_file_handler = std::make_unique<FileTransferHandler>(save_dir, shm_name, chunk_size, batch_size, journal_file);
     LOG(INFO) << "[TestServer] FileTransferHandler initialized: save_dir=" << save_dir
               << ", shm_name=" << shm_name << ", chunk_size=" << chunk_size
-              << ", batch_size=" << batch_size;
+              << ", batch_size=" << batch_size << ", journal=" << journal_file;
 }
 
 // ==================== FDBus 回调函数 ====================
@@ -373,18 +374,16 @@ void TestServer::HandleSendFile(CBaseJob::Ptr& msg_ref) {
     
     bool result = false;
     
-    // 如果是第一个批次，创建传输会话
-    if (batch_start_index == 0) {
-        result = m_file_handler->StartSession(session_id, file_name, 
-                                             static_cast<size_t>(file_size), file_md5);
-        if (!result) {
-            LOG(ERROR) << "[TestServer] Failed to start session";
-            CFdbSimpleSerializer serializer;
-            serializer << static_cast<uint8_t>(false);
-            msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "Start session failed");
-            return;
-        }
-        // 移除热路径日志
+    // 确保传输会话存在（支持断点续传）
+    // 利用StartSession的幂等性：如果session存在则直接返回成功，不存在则创建
+    result = m_file_handler->StartSession(session_id, file_name, 
+                                         static_cast<size_t>(file_size), file_md5);
+    if (!result) {
+        LOG(ERROR) << "[TestServer] Failed to start/resume session";
+        CFdbSimpleSerializer serializer;
+        serializer << static_cast<uint8_t>(false);
+        msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "Start session failed");
+        return;
     }
     
     // 批量接收数据块（从共享内存批量读取）
@@ -398,8 +397,8 @@ void TestServer::HandleSendFile(CBaseJob::Ptr& msg_ref) {
         return;
     }
     
-    // 如果是最后一个批次，完成传输（MD5校验并保存文件）
-    if (batch_start_index + batch_count >= total_chunks) {
+    // 检查是否所有块都已接收完成（支持断点续传）
+    if (m_file_handler->IsTransferComplete(session_id)) {
         result = m_file_handler->CompleteTransfer(session_id);
         if (result) {
             LOG(INFO) << "[TestServer] File transfer completed successfully";
