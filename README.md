@@ -23,8 +23,9 @@ dbus_exercise_huduo/
 ├── .gitignore                     # Git 忽略配置
 ├── config.yaml                    # 统一配置文件（服务端+客户端+文件传输）
 ├── 六环实习项目.md                 # 需求文档
-├── scripts/                       # 构建脚本目录
+├── scripts/                       # 构建和演示脚本目录
 │   ├── build.sh                   # 一键构建脚本（支持 Debug/Release）
+│   ├── demo_itestservice.sh        # ITestService 接口演示脚本（tmux 多窗格）
 │   └── clean.sh                   # 清理脚本
 ├── .vscode/                       # VS Code 调试配置
 │   ├── launch.json                # 调试配置（4个调试场景）
@@ -631,6 +632,61 @@ I1217 10:55:23.123456  1234 ServerMain.cpp:28] [ServerMain] ========== Server St
 - `ClientProject/build*` 目录
 - `*.o` 对象文件
 - `CMakeCache.txt` 缓存文件
+
+#### demo_itestservice.sh - ITestService 接口演示脚本
+
+使用 tmux 多窗格环境演示 ITestService 的 Set/Get 接口和广播机制。
+
+```bash
+./scripts/demo_itestservice.sh
+```
+
+**演示场景**：
+- 🔹 **Set/Get 接口演示**：Client 1 调用所有 Set/Get 方法
+- 🔹 **实时广播演示**：Client 2 实时接收 Client 1 的 Set 操作广播
+- 🔹 **广播缓存演示**：Client 3 延迟启动，接收历史广播缓存
+
+**Tmux 布局（2×2 四窗格）**：
+```
+┌─────────────────────┬─────────────────────┐
+│   Pane 0            │   Pane 1            │
+│   Client 1          │   Client 2          │
+│   (主操作)          │   (实时接收广播)    │
+├─────────────────────┼─────────────────────┤
+│   Pane 2            │   Pane 3            │
+│   Client 3          │   日志监控          │
+│   (广播缓存演示)    │   (Server 日志)     │
+└─────────────────────┴─────────────────────┘
+```
+
+**执行时序**：
+```
+T=0s   ├─ name_server 启动 (后台)
+T=1s   ├─ server 启动 (后台)
+T=3s   ├─ Client 2 启动并开始监听 ✅
+       │  👂 准备接收实时广播
+T=7s   ├─ Client 1 启动并执行操作
+       │  ├─ Get Bool/Int/Double/String/TestInfo (读取当前值)
+       │  └─ Set Bool/Int/Double/String/TestInfo (设置新值)
+       │     └─> 📡 广播发送到所有已连接客户端
+       │          └─> 💚 Client 2 实时接收显示 ✅
+T=17s  └─ Client 3 启动 (Client 1 完成所有操作后)
+          └─> 📦 立即接收所有历史广播缓存 ✅
+```
+
+**Tmux 操作快捷键**（前缀键：Ctrl+a）：
+
+| 操作 | 快捷键 |
+|------|--------|
+| 切换窗格 | \`Ctrl+a\` + \`h/j/k/l\`（左/下/上/右）|
+| 切换窗格 | \`Ctrl+a\` + 方向键 |
+| 分离会话 | \`Ctrl+a\` + \`d\` |
+| 滚动查看 | \`Ctrl+a\` + \`[\`，然后方向键/PageUp/PageDown |
+
+**演示退出**：
+1. 在各 Client 窗格输入 \`0\` 退出客户端
+2. 按 \`Ctrl+a\` + \`d\` 分离会话
+3. 清理进程：\`pkill -f name_server && pkill -f server\`
 
 ### �� Debug vs Release 对比
 
