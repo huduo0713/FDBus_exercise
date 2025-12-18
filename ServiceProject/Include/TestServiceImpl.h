@@ -2,7 +2,9 @@
 #define TEST_SERVICE_IMPL_H
 
 #include "ITestService.h"
+#include "FileTransferHandler.h"
 #include <functional>
+#include <memory>
 
 /**
  * @brief ITestService 接口的实现类
@@ -40,7 +42,21 @@ public:
     TestInfo GetTestInfo() const override;
     
     // 文件传输接口
+    // 注意：file_buf 实际是 FileTransferMetadata 结构体指针
+    // file_size 应该等于 sizeof(FileTransferMetadata)
     bool SendFile(unsigned char* file_buf, size_t file_size) override;
+    
+    /**
+     * @brief 初始化文件传输处理器
+     * @param save_dir 文件保存目录
+     * @param shm_name 共享内存名称
+     * @param chunk_size 块大小（默认 1KB）
+     * @param batch_size 每批传输的块数（默认 10240）
+     */
+    void InitFileTransferHandler(const std::string& save_dir,
+                                 const std::string& shm_name,
+                                 size_t chunk_size = 1024,
+                                 size_t batch_size = 10240);
     
     // 注册数据变更回调（用于广播）
     void RegisterBoolChangedCallback(BoolChangedCallback callback);
@@ -56,6 +72,9 @@ private:
     DoubleChangedCallback m_double_changed_callback;
     StringChangedCallback m_string_changed_callback;
     InfoChangedCallback m_info_changed_callback;
+    
+    // 文件传输处理器
+    std::unique_ptr<ipc::fdbus::FileTransferHandler> m_file_handler;
 };
 
 #endif // TEST_SERVICE_IMPL_H

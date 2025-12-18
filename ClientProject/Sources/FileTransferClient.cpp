@@ -213,6 +213,20 @@ bool FileTransferClient::SendFile(const std::string& file_path, bool resume) {
         // 一次性发送本批次的IPC通知
         if (!SendChunk(batch_start, nullptr, batch_count)) {
             LOG(ERROR) << "Failed to send batch starting at chunk " << batch_start;
+            
+            // 🔍 检测服务端重启场景：如果是续传且第一批次就失败
+            if (is_resume && batch_start == start_chunk && start_chunk > 0) {
+                LOG(WARNING) << "Resume failed on first batch - Server may have restarted. "
+                             << "Retrying from beginning...";
+                
+                // 清除旧的journal记录
+                m_journal.DeleteRecord(session_id);
+                
+                // 递归调用，从头开始传输（resume=false）
+                m_is_transferring = false;
+                return SendFile(file_path, false);  // 重新开始
+            }
+            
             success = false;
             break;
         }

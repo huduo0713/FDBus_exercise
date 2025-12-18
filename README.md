@@ -107,9 +107,11 @@ dbus_exercise_huduo/
   - 路由方法调用到对应的 Handler
   - 管理订阅/广播机制
   - 集成 FileTransferHandler
+  - **注册 TestServiceImpl 的数据变更回调（解耦设计）**
 - **关键方法**：
   - `onInvoke()`: 处理客户端方法调用（分发到 HandleSetXxx/HandleGetXxx）
   - `onSubscribe()`: 处理客户端订阅请求
+  - `BroadcastXxxChanged()`: 广播数据变更通知（通过回调触发）
   - `InitFileTransferHandler()`: 初始化文件传输模块
   - `HandleSendFile()`: 文件传输请求入口
 - **文件**：`TestServer.h/cpp`
@@ -119,20 +121,26 @@ dbus_exercise_huduo/
 - **职责**：
   - 实现 Set/Get 接口（SetBool, GetInt, SetStruct 等）
   - 调用 DataStorage 进行数据持久化
-  - 触发数据变更广播
+  - **通过回调机制触发数据变更通知（解耦设计）**
+- **回调机制**：
+  - 提供 `RegisterXxxChangedCallback()` 方法注册回调
+  - Set 操作成功后自动调用回调函数
+  - 不直接依赖 TestServer，实现完全解耦
 - **关键特性**：
   - 无状态设计，所有数据通过 DataStorage 管理
-  - 每次 Set 操作后自动触发广播
+  - 纯业务逻辑，不知道 IPC 层存在
 - **文件**：`TestServiceImpl.h/cpp`
 
 **3. DataStorage** (单例模式)
-- **功能**：线程安全的内存键值存储
+- **功能**：线程安全的内存数据存储
 - **职责**：
-  - 存储和管理所有类型的数据（bool, int, float, double, string, TestInfo）
+  - 存储和管理所有类型的数据（bool, int, double, string, TestInfo）
   - 提供类型安全的 Get/Set 接口
-  - 使用 std::mutex 保证线程安全
+  - 使用 `std::mutex` 保证线程安全
 - **数据结构**：
-  - `std::map<std::string, T>` 针对每种数据类型
+  - **直接使用成员变量**：`m_bool_value`, `m_int_value`, `m_double_value`, `m_string_value`, `m_info_value`
+  - 简单高效，适合单值存储场景（每种类型只存一个值）
+  - 如需多值存储，可改为 `std::map<std::string, T>`
 - **文件**：`DataStorage.h/cpp`
 
 #### 文件传输模块
@@ -1653,7 +1661,320 @@ std::vector<FileTransferRecord> GetIncompleteTransfers();
 
 #### 断点续传机制（详细流程）
 
-##### 场景 3：中断后恢复传输（从 60% 恢复到 100%）
+#### 服务端断点续传架构
+
+##### 核心设计理念
+
+**服务端采用"无状态 + 会话内存缓存"设计**：
+- ✅ **会话期间**：在内存中维护传输状态
+- ❌ **不持久化**：服务端重启后会话丢失
+- 🔄 **客户端主导**：断点续传由客户端的 `TransferJournal` 负责
+
+##### 服务端数据结构
+
+```cpp
+struct FileTransferSession {
+    std::string session_id;           // 会话ID（客户端生成）
+    std::string file_name;            // 文件名
+    std::string expected_md5;         // 预期MD5
+    size_t total_size;                // 文件总大小
+    size_t total_chunks;              // 总块数
+    size_t received_chunks;           // 已接收块数
+    std::vector<unsigned char> buffer; // 完整文件缓冲区
+    std::vector<bool> chunk_status;   // 每个块的接收状态
+};
+
+std::map<std::string, FileTransferSession> m_sessions;  // 会话映射（内存中，无持久化）
+```
+
+##### 服务端核心方法
+
+###### 1. StartSession（幂等性设计）
+
+```cpp
+bool FileTransferHandler::StartSession(const std::string& session_id,
+                                      const std::string& file_name,
+                                      size_t file_size,
+                                      const std::string& file_md5) {
+    // 检查是否已存在会话
+    auto it = m_sessions.find(session_id);
+    if (it != m_sessions.end()) {
+        // 幂等性：如果会话存在且参数一致，返回成功
+        if (参数匹配) {
+            return true;  // 支持断点续传
+        } else {
+            return false; // 参数不匹配，拒绝
+        }
+    }
+    
+    // 创建新会话
+    session.buffer.resize(file_size);          // 分配完整文件大小的内存
+    session.chunk_status.resize(total_chunks); // 跟踪每个块的状态
+    session.received_chunks = 0;
+    
+    m_sessions[session_id] = session;
+    return true;
+}
+```
+
+**关键点**：
+- 幂等性设计允许客户端重连后继续传输
+- 如果会话已存在且参数一致，不会重新创建会话
+- 服务端不持久化会话，重启后会话丢失
+
+###### 2. ReceiveBatch（批量接收）
+
+```cpp
+bool FileTransferHandler::ReceiveBatch(const std::string& session_id,
+                                       size_t batch_start_index,
+                                       size_t batch_count) {
+    auto& session = m_sessions[session_id];
+    
+    // 从共享内存批量读取
+    size_t batch_start_offset = batch_start_index * m_chunk_size;
+    size_t batch_data_size = batch_count * m_chunk_size;
+    
+    // 一次性读取整个批次到 session.buffer
+    m_shared_memory.Read(&session.buffer[batch_start_offset], 
+                         batch_data_size, 0);
+    
+    // 批量更新块状态（支持断点续传）
+    for (size_t i = 0; i < batch_count; ++i) {
+        size_t chunk_index = batch_start_index + i;
+        if (!session.chunk_status[chunk_index]) {
+            session.chunk_status[chunk_index] = true;  // 标记已接收
+            session.received_chunks++;
+        }
+    }
+    
+    return true;
+}
+```
+
+**关键点**：
+- `session.buffer` 是预分配的完整文件大小缓冲区
+- 每个批次直接写入对应偏移位置：`buffer[batch_start_index * 1KB]`
+- `chunk_status` 数组跟踪哪些块已接收（防止重复计数）
+
+###### 3. CompleteTransfer（完成传输）
+
+```cpp
+bool FileTransferHandler::CompleteTransfer(const std::string& session_id) {
+    auto& session = m_sessions[session_id];
+    
+    // 检查是否所有块都已接收
+    if (session.received_chunks != session.total_chunks) {
+        return false;  // 还有块未接收
+    }
+    
+    // 计算MD5并校验
+    std::string actual_md5 = MD5Util::CalculateBufferMD5(
+        session.buffer.data(), session.total_size);
+    
+    if (actual_md5 != session.expected_md5) {
+        return false;  // MD5校验失败
+    }
+    
+    // 保存文件到磁盘
+    SaveFile(m_save_dir + "/" + session.file_name, 
+             session.buffer.data(), session.total_size);
+    
+    // 清理会话（服务端不持久化）
+    m_sessions.erase(session_id);
+    
+    return true;
+}
+```
+
+##### 断点续传场景演示
+
+###### 场景 1：客户端断线重连（服务端会话仍在）
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant J as TransferJournal<br/>(客户端持久化)
+    participant S as Server
+    participant SH as FileTransferHandler
+    
+    Note over C,SH: 第一次传输（传了50%后断开）
+    C->>J: 记录传输进度<br/>chunks_sent: [0-49] ✅
+    C->>S: SendFile(session_id, chunks 0-49)
+    S->>SH: StartSession(创建会话)
+    Note over SH: session.buffer.resize(file_size)<br/>session.chunk_status[0-49] = true<br/>session.received_chunks = 50
+    S->>SH: ReceiveBatch(读取共享内存)
+    SH-->>S: 返回成功
+    S-->>C: 返回成功
+    
+    Note over C: 🔴 客户端断线
+    
+    Note over C,SH: 客户端重连后续传（服务端会话仍在）
+    C->>J: 读取未完成任务<br/>chunks_sent: [0-49]
+    C->>S: SendFile(session_id, chunks 50-99)
+    S->>SH: StartSession(幂等检查)
+    Note over SH: 会话已存在，参数一致<br/>返回成功（继续传输）
+    S->>SH: ReceiveBatch(chunks 50-99)
+    Note over SH: session.chunk_status[50-99] = true<br/>session.received_chunks = 100
+    SH->>SH: IsTransferComplete() ✅
+    SH->>SH: CompleteTransfer()<br/>MD5校验 + 保存文件
+    S-->>C: 返回成功
+    C->>J: 删除记录（传输完成）
+```
+
+###### 场景 2：服务端重启（会话丢失 - 自动检测重传）
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant J as TransferJournal
+    participant S as Server
+    participant SH as FileTransferHandler
+    
+    Note over C,SH: 第一次传输（传了50%）
+    C->>S: SendFile(session_id, chunks 0-49)
+    S->>SH: StartSession + ReceiveBatch
+    Note over SH: session.received_chunks = 50
+    
+    Note over S: 🔴 服务端重启
+    Note over SH: m_sessions 清空（内存丢失）
+    
+    Note over C,SH: 客户端续传尝试
+    C->>J: 读取未完成任务<br/>chunks_sent: [0-49]
+    C->>S: SendFile(session_id, chunks 50-99)
+    S->>SH: StartSession(session_id)
+    Note over SH: 会话不存在<br/>创建新会话<br/>session.received_chunks = 0 ⚠️
+    S->>SH: ReceiveBatch(chunks 50-99)
+    Note over SH: 🔍 检测: batch_start=50 但 received=0<br/>拒绝不完整续传
+    SH-->>S: 返回 false ❌
+    S-->>C: 返回失败
+    
+    Note over C: 🔍 检测: 续传第一批次失败<br/>服务端可能已重启
+    C->>J: 删除旧记录
+    C->>C: 重新开始传输
+    C->>S: SendFile(session_id, chunks 0-99)
+    S->>SH: StartSession + ReceiveBatch
+    Note over SH: 接收完整文件 ✅
+    SH->>SH: CompleteTransfer()<br/>MD5校验 + 保存文件
+    S-->>C: 返回成功 ✅
+```
+
+##### 断点续传的责任划分
+
+| 组件 | 职责 | 持久化 |
+|------|------|--------|
+| **客户端 TransferJournal** | 记录哪些块已发送成功 | ✅ 持久化到 `~/.fdbus_transfer_journal.json` |
+| **服务端 FileTransferHandler** | 接收数据包并组装到内存缓冲区 | ❌ 仅内存缓存（`m_sessions`） |
+| **共享内存** | 临时数据通道（每批次1KB×N） | ❌ 临时缓冲区 |
+
+##### 为什么服务端不持久化？
+
+###### 设计考虑：
+
+1. **性能优先**
+   - 避免频繁的磁盘 I/O
+   - 内存操作比文件读写快100倍以上
+
+2. **简化架构**
+   - 客户端已有完整的断点续传机制
+   - 服务端无需重复实现
+
+3. **会话生命周期短**
+   - 大多数传输在几秒内完成
+   - 服务端重启概率低
+
+4. **客户端重试机制**
+   - 服务端检测不完整续传并拒绝
+   - 客户端自动检测并重新传输完整文件
+   - TransferJournal 保证不会丢失数据
+
+##### 双端重启的智能检测
+
+###### 服务端检测逻辑
+```cpp
+// FileTransferHandler::ReceiveBatch()
+if (batch_start_index > 0 && session.received_chunks == 0) {
+    // 客户端尝试续传，但服务端没有之前的数据
+    // 说明服务端已重启，拒绝不完整的续传
+    LOG(ERROR) << "Resume attempt but server has no previous data";
+    return false;
+}
+```
+
+###### 客户端自动重传逻辑
+```cpp
+// FileTransferClient::SendFile()
+if (!SendChunk(batch_start, nullptr, batch_count)) {
+    // 如果是续传且第一批次就失败
+    if (is_resume && batch_start == start_chunk && start_chunk > 0) {
+        LOG(WARNING) << "Server restarted. Retrying from beginning...";
+        m_journal.DeleteRecord(session_id);
+        return SendFile(file_path, false);  // 从头开始
+    }
+}
+```
+
+##### 断点续传完整示例
+
+###### 场景1：客户端断线续传（服务端会话仍在）
+
+```
+第一次传输（传了30%）：
+├─ 客户端发送：chunk 0-30,719 (30MB)
+├─ 服务端接收：session.received_chunks = 30,720
+├─ 客户端日志：chunks_sent = [0-30719]
+└─ 🔴 客户端断线
+
+客户端重连续传：
+├─ 读取 TransferJournal：已发送 [0-30719]
+├─ 计算缺失块：[30720-102399]
+├─ 续传缺失部分：chunk 30,720-102,399 (70MB)
+├─ 服务端会话存在 ✅
+│   └─ session.received_chunks: 30,720 → 102,400
+├─ IsTransferComplete() = true
+├─ CompleteTransfer()
+│   ├─ MD5校验 ✅
+│   └─ 保存到磁盘 ✅
+└─ 客户端删除 TransferJournal 记录
+```
+
+###### 场景2：双端重启（自动检测重传）
+
+```
+第一次传输（传了30%）：
+├─ 客户端发送：chunk 0-30,719 (30MB)
+├─ 服务端接收：session.received_chunks = 30,720
+└─ 🔴 双端重启
+
+客户端尝试续传：
+├─ 读取 TransferJournal：已发送 [0-30719]
+├─ 发送 chunk 30,720（第一批）
+├─ 服务端检测：batch_start=30720 但 received=0
+│   └─ 返回 false ❌
+├─ 客户端检测：续传第一批失败
+│   └─ 服务端可能已重启
+├─ 删除旧 Journal，从头开始
+├─ 重新传输：chunk 0-102,399 (100MB)
+├─ 服务端完整接收 ✅
+├─ CompleteTransfer()
+│   ├─ MD5校验 ✅
+│   └─ 保存到磁盘 ✅
+└─ 传输成功 ✅
+```
+
+##### 优势与局限
+
+###### ✅ 优势：
+1. **高性能**：纯内存操作，无磁盘I/O瓶颈
+2. **简单清晰**：职责明确，客户端主导续传
+3. **可靠性**：客户端持久化保证不丢数据
+4. **智能检测**：自动检测服务端重启并重传完整文件
+
+###### ⚠️ 局限：
+1. **服务端重启代价**：会话丢失后需重传完整文件（但会自动检测并处理）
+2. **内存占用**：大文件传输时占用内存较多
+3. **无进度查询**：外部无法查询服务端接收进度
+
+##### 场景 3：客户端启动时自动检测未完成传输
 
 ```
 ┌──────────────┐                                              

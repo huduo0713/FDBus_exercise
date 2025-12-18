@@ -10,23 +10,43 @@ using namespace ipc::fdbus;
 TestServer::TestServer(const char* name, CBaseWorker* worker)
     : CBaseServer(name, worker) {
     LOG(INFO) << "[TestServer] Server created with name: " << name;
+    
+    // 注册数据变更回调（实现解耦：TestServiceImpl 触发 -> TestServer 广播）
+    m_service_impl.RegisterBoolChangedCallback(
+        [this](bool value) {
+            BroadcastBoolChanged(value);
+        }
+    );
+    
+    m_service_impl.RegisterIntChangedCallback(
+        [this](int value) {
+            BroadcastIntChanged(value);
+        }
+    );
+    
+    m_service_impl.RegisterDoubleChangedCallback(
+        [this](double value) {
+            BroadcastDoubleChanged(value);
+        }
+    );
+    
+    m_service_impl.RegisterStringChangedCallback(
+        [this](const std::string& value) {
+            BroadcastStringChanged(value);
+        }
+    );
+    
+    m_service_impl.RegisterInfoChangedCallback(
+        [this](const TestInfo& value) {
+            BroadcastInfoChanged(value);
+        }
+    );
+    
+    LOG(INFO) << "[TestServer] Data change callbacks registered";
 }
 
 TestServer::~TestServer() {
     LOG(INFO) << "[TestServer] Server destroyed";
-}
-
-void TestServer::InitFileTransferHandler(const std::string& save_dir,
-                                         const std::string& shm_name,
-                                         size_t chunk_size,
-                                         size_t batch_size,
-                                         const std::string& journal_file) {
-    m_shm_name = shm_name;
-    m_chunk_size = chunk_size;
-    m_file_handler = std::make_unique<FileTransferHandler>(save_dir, shm_name, chunk_size, batch_size, journal_file);
-    LOG(INFO) << "[TestServer] FileTransferHandler initialized: save_dir=" << save_dir
-              << ", shm_name=" << shm_name << ", chunk_size=" << chunk_size
-              << ", batch_size=" << batch_size << ", journal=" << journal_file;
 }
 
 // ==================== FDBus 回调函数 ====================
@@ -96,18 +116,13 @@ void TestServer::HandleSetBool(CBaseJob::Ptr& msg_ref) {
     
     LOG(INFO) << "[TestServer] HandleSetBool: " << (value ? "true" : "false");
     
-    // 调用业务逻辑
+    // 调用业务逻辑（会自动触发回调并广播）
     bool result = m_service_impl.SetTestBool(value);
     
     // 回复客户端
     CFdbSimpleSerializer serializer;
     serializer << static_cast<uint8_t>(result);
     msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "SetBool result");
-    
-    // 广播变更
-    if (result) {
-        BroadcastBoolChanged(value);
-    }
 }
 
 void TestServer::HandleSetInt(CBaseJob::Ptr& msg_ref) {
@@ -119,15 +134,12 @@ void TestServer::HandleSetInt(CBaseJob::Ptr& msg_ref) {
     
     LOG(INFO) << "[TestServer] HandleSetInt: " << value;
     
+    // 调用业务逻辑（会自动触发回调并广播）
     bool result = m_service_impl.SetTestInt(value);
     
     CFdbSimpleSerializer serializer;
     serializer << static_cast<uint8_t>(result);
     msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize());
-    
-    if (result) {
-        BroadcastIntChanged(value);
-    }
 }
 
 void TestServer::HandleSetDouble(CBaseJob::Ptr& msg_ref) {
@@ -141,15 +153,12 @@ void TestServer::HandleSetDouble(CBaseJob::Ptr& msg_ref) {
     
     LOG(INFO) << "[TestServer] HandleSetDouble: " << value;
     
+    // 调用业务逻辑（会自动触发回调并广播）
     bool result = m_service_impl.SetTestDouble(value);
     
     CFdbSimpleSerializer serializer;
     serializer << static_cast<uint8_t>(result);
     msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize());
-    
-    if (result) {
-        BroadcastDoubleChanged(value);
-    }
 }
 
 void TestServer::HandleSetString(CBaseJob::Ptr& msg_ref) {
@@ -161,15 +170,12 @@ void TestServer::HandleSetString(CBaseJob::Ptr& msg_ref) {
     
     LOG(INFO) << "[TestServer] HandleSetString: \"" << value << "\"";
     
+    // 调用业务逻辑（会自动触发回调并广播）
     bool result = m_service_impl.SetTestString(value);
     
     CFdbSimpleSerializer serializer;
     serializer << static_cast<uint8_t>(result);
     msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize());
-    
-    if (result) {
-        BroadcastStringChanged(value);
-    }
 }
 
 void TestServer::HandleSetInfo(CBaseJob::Ptr& msg_ref) {
@@ -189,15 +195,12 @@ void TestServer::HandleSetInfo(CBaseJob::Ptr& msg_ref) {
               << ", double=" << value.double_param 
               << ", string=\"" << value.string_param << "\"";
     
+    // 调用业务逻辑（会自动触发回调并广播）
     bool result = m_service_impl.SetTestInfo(value);
     
     CFdbSimpleSerializer serializer;
     serializer << static_cast<uint8_t>(result);
     msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize());
-    
-    if (result) {
-        BroadcastInfoChanged(value);
-    }
 }
 
 // ==================== Get 方法处理函数 ====================
@@ -340,14 +343,6 @@ void TestServer::HandleSendFile(CBaseJob::Ptr& msg_ref) {
     
     LOG(INFO) << "[TestServer] HandleSendFile called";
     
-    if (!m_file_handler) {
-        LOG(ERROR) << "[TestServer] FileTransferHandler not initialized";
-        CFdbSimpleSerializer serializer;
-        serializer << static_cast<uint8_t>(false);
-        msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "Handler not initialized");
-        return;
-    }
-    
     // 解析 IPC 消息中的元数据
     CFdbSimpleDeserializer deserializer(msg->getPayloadBuffer(), msg->getPayloadSize());
     
@@ -370,42 +365,22 @@ void TestServer::HandleSendFile(CBaseJob::Ptr& msg_ref) {
         return;
     }
     
-    // 移除热路径日志以提升性能（只保留开始和结束日志）
+    // 构造 FileTransferMetadata 结构体
+    FileTransferMetadata metadata;
+    metadata.SetSessionId(session_id);
+    metadata.SetFileName(file_name);
+    metadata.SetFileMd5(file_md5);
+    metadata.file_size = static_cast<size_t>(file_size);
+    metadata.total_chunks = static_cast<size_t>(total_chunks);
+    metadata.batch_start_index = static_cast<size_t>(batch_start_index);
+    metadata.batch_count = static_cast<size_t>(batch_count);
     
-    bool result = false;
-    
-    // 确保传输会话存在（支持断点续传）
-    // 利用StartSession的幂等性：如果session存在则直接返回成功，不存在则创建
-    result = m_file_handler->StartSession(session_id, file_name, 
-                                         static_cast<size_t>(file_size), file_md5);
-    if (!result) {
-        LOG(ERROR) << "[TestServer] Failed to start/resume session";
-        CFdbSimpleSerializer serializer;
-        serializer << static_cast<uint8_t>(false);
-        msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "Start session failed");
-        return;
-    }
-    
-    // 批量接收数据块（从共享内存批量读取）
-    result = m_file_handler->ReceiveBatch(session_id, batch_start_index, batch_count);
-    
-    if (!result) {
-        LOG(ERROR) << "[TestServer] Failed to receive batch starting at " << batch_start_index;
-        CFdbSimpleSerializer serializer;
-        serializer << static_cast<uint8_t>(false);
-        msg->reply(msg_ref, serializer.buffer(), serializer.bufferSize(), "Receive batch failed");
-        return;
-    }
-    
-    // 检查是否所有块都已接收完成（支持断点续传）
-    if (m_file_handler->IsTransferComplete(session_id)) {
-        result = m_file_handler->CompleteTransfer(session_id);
-        if (result) {
-            LOG(INFO) << "[TestServer] File transfer completed successfully";
-        } else {
-            LOG(ERROR) << "[TestServer] Failed to complete transfer (MD5 mismatch or save failed)";
-        }
-    }
+    // 调用业务逻辑层处理文件传输（符合接口定义）
+    // 将元数据结构体转换为 unsigned char* 传递
+    bool result = m_service_impl.SendFile(
+        reinterpret_cast<unsigned char*>(&metadata),
+        sizeof(FileTransferMetadata)
+    );
     
     // 回复客户端
     CFdbSimpleSerializer serializer;

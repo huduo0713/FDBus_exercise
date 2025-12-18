@@ -129,13 +129,78 @@ void TestServiceImpl::RegisterInfoChangedCallback(InfoChangedCallback callback) 
     m_info_changed_callback = callback;
 }
 
+void TestServiceImpl::InitFileTransferHandler(const std::string& save_dir,
+                                              const std::string& shm_name,
+                                              size_t chunk_size,
+                                              size_t batch_size) {
+    LOG(INFO) << "[TestServiceImpl] Initializing FileTransferHandler: save_dir=" << save_dir
+              << ", shm_name=" << shm_name
+              << ", chunk_size=" << chunk_size
+              << ", batch_size=" << batch_size;
+    
+    m_file_handler = std::make_unique<ipc::fdbus::FileTransferHandler>(
+        save_dir, shm_name, chunk_size, batch_size
+    );
+}
+
 bool TestServiceImpl::SendFile(unsigned char* file_buf, size_t file_size) {
-    LOG(INFO) << "[TestServiceImpl] SendFile called with size: " << file_size;
+    LOG(INFO) << "[TestServiceImpl] SendFile called with buffer size: " << file_size;
     
-    // 注意：这里只是接口层，实际的文件处理逻辑在 FileTransferHandler 中
-    // TestServiceImpl 只是作为接口转发
-    // 实际的处理会在 TestServer::HandleSendFile 中完成
+    // 验证参数
+    if (!file_buf) {
+        LOG(ERROR) << "[TestServiceImpl] file_buf is null";
+        return false;
+    }
     
-    // 这里暂时返回 true，实际逻辑由 TestServer 处理
-    return true;
+    if (file_size != sizeof(FileTransferMetadata)) {
+        LOG(ERROR) << "[TestServiceImpl] Invalid buffer size: expected " 
+                   << sizeof(FileTransferMetadata) << ", got " << file_size;
+        return false;
+    }
+    
+    if (!m_file_handler) {
+        LOG(ERROR) << "[TestServiceImpl] FileTransferHandler not initialized";
+        return false;
+    }
+    
+    // 从 file_buf 解析元数据（类型转换）
+    const FileTransferMetadata* metadata = reinterpret_cast<const FileTransferMetadata*>(file_buf);
+    
+    std::string session_id(metadata->session_id);
+    std::string file_name(metadata->file_name);
+    std::string file_md5(metadata->file_md5);
+    
+    LOG(INFO) << "[TestServiceImpl] Parsed metadata: session=" << session_id
+              << ", file=" << file_name << ", batch=[" << metadata->batch_start_index
+              << "-" << (metadata->batch_start_index + metadata->batch_count - 1) << "]";
+    
+    // 1. 确保传输会话存在（支持断点续传）
+    bool result = m_file_handler->StartSession(
+        session_id, file_name, metadata->file_size, file_md5
+    );
+    if (!result) {
+        LOG(ERROR) << "[TestServiceImpl] Failed to start/resume session";
+        return false;
+    }
+    
+    // 2. 批量接收数据块（从共享内存读取）
+    result = m_file_handler->ReceiveBatch(
+        session_id, metadata->batch_start_index, metadata->batch_count
+    );
+    if (!result) {
+        LOG(ERROR) << "[TestServiceImpl] Failed to receive batch";
+        return false;
+    }
+    
+    // 3. 检查是否传输完成
+    if (m_file_handler->IsTransferComplete(session_id)) {
+        result = m_file_handler->CompleteTransfer(session_id);
+        if (result) {
+            LOG(INFO) << "[TestServiceImpl] File transfer completed successfully";
+        } else {
+            LOG(ERROR) << "[TestServiceImpl] Failed to complete transfer";
+        }
+    }
+    
+    return result;
 }

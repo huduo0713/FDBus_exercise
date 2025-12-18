@@ -141,6 +141,16 @@ bool FileTransferHandler::ReceiveBatch(const std::string& session_id,
     
     auto& session = it->second;
     
+    // 🔍 检测断点续传异常：客户端续传但服务端已重启
+    // 如果客户端发送的起始块 > 0，但服务端接收块数为 0，说明服务端重启了
+    if (batch_start_index > 0 && session.received_chunks == 0) {
+        LOG(ERROR) << "Resume attempt detected but server has no previous data! "
+                   << "batch_start_index=" << batch_start_index 
+                   << ", received_chunks=" << session.received_chunks
+                   << " - Server may have restarted. Client should restart from beginning.";
+        return false;  // 明确拒绝，让客户端知道需要重传
+    }
+    
     // 确保共享内存已打开
     if (!m_shared_memory.IsOpen()) {
         size_t shm_size = m_chunk_size * m_batch_size;
