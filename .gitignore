@@ -22,6 +22,8 @@ Makefile
 
 # 构建目录
 build/
+build-debug/
+build-release/
 bin/
 lib/
 out/
@@ -29,12 +31,16 @@ debug/
 release/
 
 # IDE 和编辑器配置
-.vscode/
 .idea/
 *.swp
 *.swo
 *~
 .DS_Store
+
+# VS Code 用户配置（保留项目配置）
+.vscode/settings.json
+!.vscode/launch.json
+!.vscode/tasks.json
 
 # 调试文件
 *.dSYM/
@@ -66,6 +72,10 @@ log/
 
 # 下载目录 (文件传输功能保存的文件)
 downloads/
+received_files/
+
+# 文件传输测试文件
+test_files/
 
 # Core dumps
 core

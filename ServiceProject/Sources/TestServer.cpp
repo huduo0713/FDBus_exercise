@@ -79,7 +79,7 @@ void TestServer::onInvoke(CBaseJob::Ptr& msg_ref) {
 }
 
 void TestServer::onSubscribe(CBaseJob::Ptr& msg_ref) {
-    auto msg = castToMessage<CFdbMessage*>(msg_ref);
+    // auto msg = castToMessage<CFdbMessage*>(msg_ref);  // 暂未使用
     LOG(INFO) << "[TestServer] Client subscribed to events";
 }
 

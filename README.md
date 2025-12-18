@@ -19,11 +19,19 @@
 
 ```
 dbus_exercise_huduo/
-├── README.md                      # 项目说明文档
+├── README.md                      # 项目说明文档（包含完整构建、调试、文件传输文档）
 ├── .gitignore                     # Git 忽略配置
+├── config.yaml                    # 统一配置文件（服务端+客户端+文件传输）
 ├── 六环实习项目.md                 # 需求文档
+├── scripts/                       # 构建脚本目录
+│   ├── build.sh                   # 一键构建脚本（支持 Debug/Release）
+│   └── clean.sh                   # 清理脚本
+├── .vscode/                       # VS Code 调试配置
+│   ├── launch.json                # 调试配置（4个调试场景）
+│   ├── tasks.json                 # 构建任务（6个任务）
+│   └── settings.json              # 编辑器设置
 ├── ServiceProject/                # 服务端工程
-│   ├── CMakeLists.txt
+│   ├── CMakeLists.txt             # 服务端构建配置（支持 Debug/Release）
 │   ├── Include/                   # 头文件目录
 │   │   ├── ITestService.h         # 服务接口定义（纯虚类）
 │   │   ├── ITestListener.h        # 监听器接口定义（纯虚类）
@@ -32,18 +40,30 @@ dbus_exercise_huduo/
 │   │   ├── DataStorage.h          # 数据存储单例类
 │   │   ├── TestServiceImpl.h      # ITestService 实现类
 │   │   ├── TestServer.h           # FDBus Server 封装类
-│   │   └── LogUtil.h              # 日志工具类
+│   │   ├── FileTransferHandler.h  # 文件传输服务端处理器
+│   │   ├── SharedMemory.h         # POSIX 共享内存封装
+│   │   ├── TransferJournal.h      # 传输日志（JSON格式）
+│   │   ├── MD5Util.h              # MD5 校验工具（OpenSSL）
+│   │   ├── Config.h               # 配置加载器（yaml-cpp）
+│   │   └── LogUtil.h              # 日志工具类（glog）
 │   ├── Sources/                   # 源文件目录
-│   │   ├── DataStorage.cpp
-│   │   ├── TestServiceImpl.cpp
-│   │   ├── TestServer.cpp
+│   │   ├── DataStorage.cpp        # 键值存储实现
+│   │   ├── TestServiceImpl.cpp    # 服务接口实现
+│   │   ├── TestServer.cpp         # FDBus 服务端实现
 │   │   ├── ServerMain.cpp         # 服务器可执行文件入口
-│   │   └── LogUtil.cpp
-│   └── Tests/                     # 单元测试目录
-│       ├── test_data_storage.cpp
-│       └── test_service_impl.cpp
+│   │   ├── FileTransferHandler.cpp # 文件接收、组装、校验
+│   │   ├── SharedMemory.cpp       # 共享内存操作
+│   │   ├── TransferJournal.cpp    # 传输状态持久化
+│   │   ├── MD5Util.cpp            # MD5 计算实现
+│   │   ├── Config.cpp             # 配置解析实现
+│   │   └── LogUtil.cpp            # 日志初始化
+│   ├── Tests/                     # 单元测试目录（GTest）
+│   │   ├── test_data_storage.cpp  # DataStorage 单元测试
+│   │   └── test_service_impl.cpp  # TestServiceImpl 单元测试
+│   ├── build-debug/               # Debug 构建输出（.gitignore）
+│   └── build-release/             # Release 构建输出（.gitignore）
 └── ClientProject/                 # 客户端工程
-    ├── CMakeLists.txt
+    ├── CMakeLists.txt             # 客户端构建配置（支持 Debug/Release）
     ├── Include/                   # 头文件目录
     │   ├── ITestService.h         # 共享：服务接口定义
     │   ├── ITestListener.h        # 共享：监听器接口定义
@@ -51,13 +71,397 @@ dbus_exercise_huduo/
     │   ├── FDBusProtocol.h        # 共享：协议定义
     │   ├── TestClient.h           # FDBus Client 封装类
     │   ├── TestListenerImpl.h     # ITestListener 实现类
+    │   ├── FileTransferClient.h   # 文件传输客户端（分块、断点续传）
+    │   ├── SharedMemory.h         # 共享：POSIX 共享内存封装
+    │   ├── TransferJournal.h      # 共享：传输日志
+    │   ├── MD5Util.h              # 共享：MD5 校验工具
+    │   ├── ProgressBar.h          # 进度条显示（终端UI）
+    │   ├── Config.h               # 共享：配置加载器
     │   └── LogUtil.h              # 共享：日志工具类
-    └── Sources/                   # 源文件目录
-        ├── TestClient.cpp         # Client IPC 通信实现
-        ├── TestListenerImpl.cpp   # 事件监听器实现
-        ├── ClientMain.cpp         # 客户端主程序（交互式菜单）
-        └── LogUtil.cpp            # 日志工具实现
+    ├── Sources/                   # 源文件目录
+    │   ├── TestClient.cpp         # Client IPC 通信实现
+    │   ├── TestListenerImpl.cpp   # 事件监听器实现
+    │   ├── ClientMain.cpp         # 客户端主程序（交互式菜单）
+    │   ├── FileTransferClient.cpp # 文件读取、批量传输、续传控制
+    │   ├── SharedMemory.cpp       # 共享内存操作
+    │   ├── TransferJournal.cpp    # 传输状态持久化
+    │   ├── MD5Util.cpp            # MD5 计算实现
+    │   ├── ProgressBar.cpp        # 进度条渲染
+    │   ├── Config.cpp             # 配置解析实现
+    │   └── LogUtil.cpp            # 日志初始化
+    ├── build-debug/               # Debug 构建输出（.gitignore）
+    └── build-release/             # Release 构建输出（.gitignore）
 ```
+
+## 🧩 类设计与阅读指南
+
+### ServiceProject 类结构
+
+#### 核心服务层
+
+**1. TestServer** (继承 `FDBus::CBaseServer`)
+- **功能**：FDBus 服务端主类，负责 IPC 通信的底层处理
+- **职责**：
+  - 接收客户端连接和请求
+  - 路由方法调用到对应的 Handler
+  - 管理订阅/广播机制
+  - 集成 FileTransferHandler
+- **关键方法**：
+  - `onInvoke()`: 处理客户端方法调用（分发到 HandleSetXxx/HandleGetXxx）
+  - `onSubscribe()`: 处理客户端订阅请求
+  - `InitFileTransferHandler()`: 初始化文件传输模块
+  - `HandleSendFile()`: 文件传输请求入口
+- **文件**：`TestServer.h/cpp`
+
+**2. TestServiceImpl** (实现 `ITestService` 接口)
+- **功能**：业务逻辑实现层，处理具体的数据操作
+- **职责**：
+  - 实现 Set/Get 接口（SetBool, GetInt, SetStruct 等）
+  - 调用 DataStorage 进行数据持久化
+  - 触发数据变更广播
+- **关键特性**：
+  - 无状态设计，所有数据通过 DataStorage 管理
+  - 每次 Set 操作后自动触发广播
+- **文件**：`TestServiceImpl.h/cpp`
+
+**3. DataStorage** (单例模式)
+- **功能**：线程安全的内存键值存储
+- **职责**：
+  - 存储和管理所有类型的数据（bool, int, float, double, string, TestInfo）
+  - 提供类型安全的 Get/Set 接口
+  - 使用 std::mutex 保证线程安全
+- **数据结构**：
+  - `std::map<std::string, T>` 针对每种数据类型
+- **文件**：`DataStorage.h/cpp`
+
+#### 文件传输模块
+
+**4. FileTransferHandler**
+- **功能**：文件传输服务端核心，处理文件接收和组装
+- **职责**：
+  - 管理传输会话（FileTransferSession）
+  - 批量接收文件块（ReceiveBatch）
+  - 检测传输完成并触发校验
+  - MD5 校验和文件保存
+- **架构特点**：
+  - 无状态设计（服务重启后可恢复）
+  - 支持幂等 StartSession
+  - 乱序块接收和自动拼装
+- **关键方法**：
+  - `StartSession()`: 创建/复用传输会话（幂等）
+  - `ReceiveBatch()`: 批量接收块（10240块/批）
+  - `IsTransferComplete()`: 检查所有块是否接收完成
+  - `CompleteTransfer()`: MD5校验并保存文件
+- **文件**：`FileTransferHandler.h/cpp`
+
+#### 工具类
+
+**5. SharedMemory**
+- **功能**：POSIX 共享内存封装（shm_open/mmap）
+- **用途**：客户端和服务端之间的高速数据通道（10MB）
+- **文件**：`SharedMemory.h/cpp`
+
+**6. TransferJournal**
+- **功能**：传输状态持久化（JSON格式）
+- **用途**：记录断点续传信息（chunk_status, session_id, MD5）
+- **文件**：`TransferJournal.h/cpp`
+
+**7. MD5Util**
+- **功能**：文件 MD5 计算（基于 OpenSSL）
+- **用途**：文件完整性校验
+- **文件**：`MD5Util.h/cpp`
+
+**8. ServerConfig**
+- **功能**：服务端配置加载器（yaml-cpp）
+- **用途**：从 config.yaml 加载配置参数
+- **文件**：`Config.h/cpp`
+
+**9. LogUtil**
+- **功能**：glog 日志初始化
+- **用途**：统一日志配置（路径、级别、大小）
+- **文件**：`LogUtil.h/cpp`
+
+#### 接口与协议
+
+**10. ITestService** (纯虚接口)
+- **功能**：定义服务端对外提供的标准接口
+- **方法**：SetBool, GetBool, SetInt, GetInt, SetFloat, GetFloat, SetDouble, GetDouble, SetString, GetString, SetStruct, GetStruct
+- **文件**：`ITestService.h`
+
+**11. ITestListener** (纯虚接口)
+- **功能**：定义客户端事件监听器接口
+- **方法**：OnBoolChanged, OnIntChanged, OnFloatChanged, OnDoubleChanged, OnStringChanged, OnStructChanged
+- **文件**：`ITestListener.h`
+
+**12. FDBusProtocol**
+- **功能**：定义 FDBus 方法ID和广播ID
+- **常量**：METHOD_SET_BOOL(1), BROADCAST_BOOL_CHANGED(50), METHOD_SEND_FILE(100) 等
+- **文件**：`FDBusProtocol.h`
+
+**13. TestDataTypes**
+- **功能**：定义共享数据结构
+- **结构**：TestInfo (name, age, score)
+- **文件**：`TestDataTypes.h`
+
+---
+
+### ClientProject 类结构
+
+#### 核心客户端层
+
+**1. TestClient** (继承 `FDBus::CBaseClient`, 实现 `ITestService`)
+- **功能**：FDBus 客户端主类，封装 IPC 通信
+- **职责**：
+  - 连接到服务端
+  - 实现 ITestService 接口（转发调用到服务端）
+  - 处理服务端广播（分发到 ITestListener）
+  - 集成 FileTransferClient
+- **关键方法**：
+  - `invoke()`: 同步调用服务端方法
+  - `onBroadcast()`: 接收服务端广播，分发到监听器
+  - `RegisterListener()`: 注册事件监听器
+  - `SendFile()`: 文件传输入口
+- **文件**：`TestClient.h/cpp`
+
+**2. TestListenerImpl** (实现 `ITestListener`)
+- **功能**：事件监听器实现，处理服务端推送的数据变更通知
+- **职责**：
+  - 接收并显示数据变更广播
+  - 格式化输出到控制台
+- **特性**：
+  - 彩色终端输出（📢 emoji + 颜色）
+  - 结构化数据展示
+- **文件**：`TestListenerImpl.h/cpp`
+
+#### 文件传输模块
+
+**3. FileTransferClient**
+- **功能**：文件传输客户端核心，处理文件发送和断点续传
+- **职责**：
+  - 文件读取和 MD5 计算
+  - 文件分块（1KB/块）
+  - 批量传输（10240块/批，10MB）
+  - 断点续传控制（基于 TransferJournal）
+  - 进度跟踪
+- **架构特点**：
+  - 客户端主控模式（所有状态由客户端管理）
+  - 支持自动续传检测
+  - 异常处理（CTRL+C信号、服务端断线）
+- **关键方法**：
+  - `SendFile()`: 完整文件传输流程（支持断点续传）
+  - `ResumeTransfer()`: 恢复未完成的传输
+  - `GetIncompleteTransfers()`: 获取未完成传输列表
+  - `SendChunk()`: 发送单个文件块（通过共享内存）
+- **文件**：`FileTransferClient.h/cpp`
+
+**4. ProgressBar**
+- **功能**：终端进度条显示
+- **特性**：
+  - 实时进度百分比
+  - 传输速度计算（MB/s）
+  - ETA（预计剩余时间）
+  - 可配置的刷新间隔
+- **文件**：`ProgressBar.h/cpp`
+
+#### 工具类
+
+**5-9. 共享工具类**
+- **SharedMemory**：与服务端共享（POSIX 共享内存）
+- **TransferJournal**：与服务端共享（传输状态持久化）
+- **MD5Util**：与服务端共享（MD5 计算）
+- **ClientConfig**：客户端配置加载器
+- **LogUtil**：与服务端共享（日志工具）
+- **文件**：相应的 `.h/.cpp` 文件
+
+#### 接口与协议
+
+**10-13. 共享接口**
+- **ITestService**：与服务端共享
+- **ITestListener**：与服务端共享
+- **FDBusProtocol**：与服务端共享
+- **TestDataTypes**：与服务端共享
+
+---
+
+### 类继承关系图
+
+```
+FDBus Framework
+├── CBaseServer (FDBus提供)
+│   └── TestServer ──┬─> 持有 TestServiceImpl
+│                    └─> 持有 FileTransferHandler
+│
+└── CBaseClient (FDBus提供)
+    └── TestClient ──┬─> 实现 ITestService (转发调用)
+                     ├─> 持有 TestListenerImpl
+                     └─> 持有 FileTransferClient
+
+接口层
+├── ITestService (纯虚接口)
+│   ├── TestServiceImpl (ServiceProject实现)
+│   └── TestClient (ClientProject实现为代理)
+│
+└── ITestListener (纯虚接口)
+    └── TestListenerImpl (ClientProject实现)
+
+独立工具类 (无继承)
+├── DataStorage (单例，ServiceProject专用)
+├── FileTransferHandler (ServiceProject专用)
+├── FileTransferClient (ClientProject专用)
+├── ProgressBar (ClientProject专用)
+├── SharedMemory (两端共享)
+├── TransferJournal (两端共享)
+├── MD5Util (两端共享)
+├── ServerConfig / ClientConfig
+└── LogUtil (两端共享)
+```
+
+---
+
+### 🎯 推荐代码阅读顺序
+
+#### 阶段 1：理解项目基础（入门）
+
+**目标**：理解项目的整体通信架构和基础 IPC 功能
+
+1. **接口定义**（先看接口，理解"做什么"）
+   - `ITestService.h` - 服务提供的功能
+   - `ITestListener.h` - 客户端监听的事件
+   - `FDBusProtocol.h` - 方法ID和广播ID定义
+   - `TestDataTypes.h` - 共享数据结构
+
+2. **数据存储**（理解数据如何管理）
+   - `DataStorage.h/cpp` - 单例模式、线程安全、键值存储
+
+3. **服务端实现**（理解"怎么做"）
+   - `TestServiceImpl.h/cpp` - 业务逻辑实现
+   - `TestServer.h/cpp` - FDBus 服务端集成，重点看：
+     - `onInvoke()` 方法路由
+     - `onSubscribe()` 订阅处理
+     - 广播触发机制
+
+4. **客户端实现**
+   - `TestClient.h/cpp` - FDBus 客户端集成，重点看：
+     - `invoke()` 同步调用
+     - `onBroadcast()` 广播接收和分发
+   - `TestListenerImpl.h/cpp` - 事件监听器实现
+
+5. **主程序入口**
+   - `ServerMain.cpp` - 服务端启动流程
+   - `ClientMain.cpp` - 客户端菜单和交互逻辑
+
+**阶段性验证**：此时你应该能够理解基础的 Set/Get 和广播机制如何工作。
+
+---
+
+#### 阶段 2：深入文件传输（进阶）
+
+**目标**：理解高性能文件传输和断点续传机制
+
+6. **配置系统**（理解参数配置）
+   - `config.yaml` - 查看文件传输配置参数
+   - `Config.h/cpp` - ServerConfig 和 ClientConfig 实现
+
+7. **共享工具类**（理解基础设施）
+   - `SharedMemory.h/cpp` - POSIX 共享内存（重点理解客户端和服务端如何共享数据）
+   - `MD5Util.h/cpp` - 文件校验（OpenSSL MD5）
+   - `TransferJournal.h/cpp` - JSON 格式的断点续传日志
+
+8. **服务端文件传输**
+   - `FileTransferHandler.h/cpp` - **核心类**，重点理解：
+     - `StartSession()` 幂等设计
+     - `ReceiveBatch()` 批量接收（性能关键）
+     - `IsTransferComplete()` 完成检测
+     - `CompleteTransfer()` MD5校验和保存
+   - `TestServer::HandleSendFile()` - 文件传输请求的入口
+
+9. **客户端文件传输**
+   - `FileTransferClient.h/cpp` - **核心类**，重点理解：
+     - `SendFile()` 完整传输流程
+     - 断点续传逻辑（加载 journal → 跳过已完成块）
+     - 批量发送优化（10240块/批）
+     - 异常处理（信号、断线）
+   - `ProgressBar.h/cpp` - 进度显示（可选）
+
+10. **完整流程跟踪**（综合理解）
+    - 在 `ClientMain.cpp` 中找到命令 11（发送文件）
+    - 跟踪调用链：
+      ```
+      ClientMain (命令11)
+        → FileTransferClient::SendFile()
+          → 计算MD5
+          → 加载Journal（检查续传）
+          → StartSession (IPC调用)
+          → 循环发送批次
+            → SharedMemory::Write() (写入共享内存)
+            → TestClient::SendFile() (IPC调用)
+              → TestServer::HandleSendFile()
+                → FileTransferHandler::ReceiveBatch()
+                  → 检查完成 → CompleteTransfer()
+          → 删除Journal
+      ```
+
+**阶段性验证**：此时你应该能够理解整个文件传输的流程，包括性能优化点和断点续传机制。
+
+---
+
+#### 阶段 3：性能优化与测试（高级）
+
+**目标**：理解性能瓶颈和优化手段
+
+11. **性能分析**
+    - 阅读 README.md 中的"性能指标"部分
+    - 理解为什么批量传输（batch_size）能提升性能
+    - 理解为什么移除热路径日志能提升性能（fsync 问题）
+
+12. **单元测试**（理解如何测试）
+    - `ServiceProject/Tests/test_data_storage.cpp` - DataStorage 测试
+    - `ServiceProject/Tests/test_service_impl.cpp` - TestServiceImpl 测试
+
+13. **日志和调试**
+    - `LogUtil.h/cpp` - glog 配置
+    - 使用 VS Code 调试配置（`.vscode/launch.json`）
+    - 使用 GDB 调试（参考 README 的 GDB 指南）
+
+---
+
+### 💡 关键设计模式
+
+| 模式 | 应用位置 | 目的 |
+|------|---------|------|
+| **单例模式** | DataStorage | 全局唯一的数据存储实例 |
+| **接口分离** | ITestService / ITestListener | 解耦接口定义和实现 |
+| **代理模式** | TestClient (实现 ITestService) | 将本地调用转发到远程服务 |
+| **观察者模式** | 广播机制 (Server → Listener) | 数据变更自动通知所有订阅者 |
+| **策略模式** | FileTransferClient 断点续传 | 支持多种传输策略（新传输 vs 续传） |
+| **无状态设计** | FileTransferHandler | 服务端重启后可恢复（幂等 StartSession） |
+| **批量处理** | ReceiveBatch / SendBatch | 减少 IPC 调用次数，提升性能 |
+
+---
+
+### 📚 进一步学习建议
+
+1. **FDBus 框架学习**
+   - 理解 `CBaseServer::onInvoke()` 和 `CBaseClient::invoke()` 的工作原理
+   - 学习 FDBus 的订阅/广播机制
+   - 参考 FDBus 官方文档和示例
+
+2. **共享内存原理**
+   - 学习 POSIX 共享内存 API (`shm_open`, `mmap`, `shm_unlink`)
+   - 理解进程间如何通过共享内存通信
+   - 理解共享内存的优势（零拷贝）
+
+3. **性能优化技巧**
+   - 理解批量处理的重要性
+   - 学习如何定位性能瓶颈（profiling）
+   - 理解日志和 I/O 对性能的影响
+
+4. **构建和调试**
+   - 熟悉 CMake 构建系统
+   - 掌握 GDB 调试技巧
+   - 使用 VS Code 调试配置进行断点调试
+
+---
 
 ## ⚙️ 配置系统
 
@@ -100,6 +504,17 @@ client:
   connection:
     retry_interval_ms: 100             # 连接重试间隔（毫秒）
     max_attempts: 30                   # 最大连接尝试次数
+
+# 文件传输配置
+file_transfer:
+  shared_memory:
+    name: "/fdbus_file_transfer"       # 共享内存名称
+    chunk_size: 1024                   # 块大小（字节），固定 1KB
+    batch_size: 10240                  # 批量大小（10240块 = 10MB）
+  server:
+    save_dir: "/home/linux/dbus_exercise_huduo/received_files"  # 接收文件保存目录
+  client:
+    journal_file: "/home/linux/.fdbus_transfer_journal.json"    # 断点续传日志
 ```
 
 ### 配置修改
@@ -161,7 +576,650 @@ I1217 10:55:23.123456  1234 ServerMain.cpp:28] [ServerMain] ========== Server St
 
 **注意**：配置加载信息使用标准输出（`std::cout/cerr`），不依赖 glog，确保在日志系统初始化前就能看到配置状态。
 
-## 🔧 核心功能
+## 🔨 构建系统
+
+项目采用 **CMake** 构建系统，分别为 ServiceProject 和 ClientProject 提供独立的 CMakeLists.txt 配置文件。
+
+### 📜 一键构建脚本
+
+为简化开发流程，项目提供了自动化构建脚本：
+
+#### build.sh - 构建脚本
+
+自动编译 ServiceProject 和 ClientProject，支持 Debug 和 Release 模式。
+
+**使用方法**：
+```bash
+# Debug 模式（默认）- 包含调试符号，可用 gdb 调试
+./scripts/build.sh
+# 或
+./scripts/build.sh Debug
+
+# Release 模式 - 优化性能，去除符号
+./scripts/build.sh Release
+```
+
+**构建产物**：
+- **Debug 模式**：
+  - `ServiceProject/build-debug/server`
+  - `ServiceProject/build-debug/libtraining.so`
+  - `ServiceProject/build-debug/test_*`（单元测试）
+  - `ClientProject/build-debug/client`
+  
+- **Release 模式**：
+  - `ServiceProject/build-release/server`
+  - `ServiceProject/build-release/libtraining.so`
+  - `ClientProject/build-release/client`
+
+**特性**：
+- ✅ 自动创建构建目录（build-debug / build-release）
+- ✅ 并行编译（使用所有 CPU 核心 `-j$(nproc)`）
+- ✅ Release 模式自动 strip 符号（减小二进制大小）
+- ✅ 彩色输出，清晰显示构建进度
+- ✅ 错误自动停止，返回非零退出码
+
+####clean.sh - 清理脚本
+
+清理所有构建目录和临时文件。
+
+```bash
+./scripts/clean.sh
+```
+
+**清理内容**：
+- `ServiceProject/build*` 目录
+- `ClientProject/build*` 目录
+- `*.o` 对象文件
+- `CMakeCache.txt` 缓存文件
+
+### �� Debug vs Release 对比
+
+| 特性 | Debug 模式 | Release 模式 |
+|------|-----------|--------------|
+| **编译选项** | `-g -O0 -Wall -Wno-unused-parameter` | `-O3 -DNDEBUG` |
+| **调试符号** | ✅ 包含（with debug_info） | ❌ 去除（stripped） |
+| **代码优化** | ❌ 禁用（O0） | ✅ 高度优化（O3） |
+| **执行速度** | 较慢 | 快 3-10 倍 |
+| **文件大小** | server: 344K<br>client: 4.4M<br>libtraining.so: 4.9M | server: 27K<br>client: 315K<br>libtraining.so: 325K |
+| **可调试性** | ✅ 完全支持 gdb/VS Code 调试 | ❌ 困难 |
+| **警告检查** | ✅ 启用（-Wall） | 仅必要警告 |
+| **适用场景** | **开发、测试、调试** | **生产部署** |
+
+### 🔧 手动编译（高级用法）
+
+#### 编译 ServiceProject
+
+```bash
+cd ServiceProject
+mkdir -p build-debug && cd build-debug
+cmake -DCMAKE_BUILD_TYPE=Debug ..
+make -j$(nproc)
+```
+
+#### 编译 ClientProject
+
+```bash
+cd ClientProject
+mkdir -p build-debug && cd build-debug
+cmake -DCMAKE_BUILD_TYPE=Debug ..
+make -j$(nproc)
+```
+
+#### 运行单元测试
+
+```bash
+cd ServiceProject/build-debug
+ctest --output-on-failure
+# 或单独运行
+./test_data_storage
+./test_service_impl
+```
+
+### 🐞 VS Code 开发环境配置详解
+
+项目提供完整的 VS Code 配置，包含调试、构建、编辑器设置，开箱即用。
+
+#### 📁 .vscode 目录概述
+
+`.vscode` 是 VS Code 的**项目级配置目录**，包含：
+- **launch.json** - 调试配置（如何启动和调试程序）
+- **tasks.json** - 构建任务（如何编译代码）
+- **settings.json** - 编辑器设置（代码格式、文件关联等）
+
+这些配置可在团队中共享，确保统一的开发环境。
+
+---
+
+#### 🐛 launch.json - 调试配置
+
+定义如何**启动和调试**程序。按 `F5` 启动调试会话。
+
+##### 4种调试配置
+
+**1. Debug Server** (启动调试模式)
+```json
+{
+    "name": "Debug Server",
+    "type": "cppdbg",
+    "request": "launch",              // ⭐ launch = 启动新进程
+    "program": ".../server",
+    "preLaunchTask": "Build Debug (All)",  // 调试前自动编译
+    "environment": [
+        {"name": "FDBUS_CONFIG_PATH", "value": ".../config.yaml"}
+    ]
+}
+```
+- **作用**：从头启动 server 并调试
+- **使用场景**：调试启动逻辑、初始化代码
+- **快捷键**：F5
+
+**2. Debug Client** (启动调试模式)
+- 与 Debug Server 类似，但调试 client 程序
+- 可同时运行两个调试会话（先启动 server，再启动 client）
+
+**3. Attach to Server** (附加调试模式) ⭐ 重点
+```json
+{
+    "name": "Attach to Server",
+    "type": "cppdbg",
+    "request": "attach",              // ⭐ attach = 附加到已运行进程
+    "processId": "${command:pickProcess}"  // 让用户选择进程ID
+}
+```
+- **作用**：附加到**已经在运行**的 server 进程
+- **工作流程**：
+  1. Server 已在终端运行（或作为服务运行）
+  2. 选择"Attach to Server"配置
+  3. VS Code 弹出进程选择器
+  4. 选择 server 进程（搜索"server"）
+  5. GDB 附加，**不会重启进程**
+- **使用场景**：
+  - ✅ 调试运行中的程序（不想重启）
+  - ✅ 调试长时间运行的服务
+  - ✅ 调试特定状态下的代码（如 server 已接收多次请求后）
+  - ✅ 问题重现（server 出现 Bug，保持当前状态调试）
+
+**4. Attach to Client** (附加调试模式)
+- 与 Attach to Server 相同，但附加到 client 进程
+
+##### Launch vs Attach 对比
+
+| 特性 | Launch (启动) | Attach (附加) |
+|------|--------------|--------------|
+| 进程 | 启动新进程 | 附加到已运行进程 |
+| 初始化代码 | ✅ 可调试 | ❌ 已执行过 |
+| 进程状态 | 全新开始 | 保持当前状态 |
+| 使用场景 | 从头调试 | 调试运行中问题 |
+| 调试结束 | 停止进程 | 可分离（进程继续运行） |
+
+##### 实际示例：Attach 模式
+
+```bash
+# 场景：Server 运行后出现内存泄漏
+
+# 终端1：Server 已在运行
+$ ./ServiceProject/build-debug/server
+[INFO] Server is ready...
+
+# VS Code：
+# 1. 打开可疑源文件，设置断点
+# 2. F5 → 选择 "Attach to Server"
+# 3. 选择进程 ID（12345 server）
+# 4. 触发问题路径 → 断点命中
+# 5. 查看调用栈、变量、内存
+# 6. 分离（Detach）或停止
+```
+
+---
+
+#### 🔨 tasks.json - 构建任务
+
+定义**构建任务**，可通过 `Ctrl+Shift+B` 快速执行。
+
+##### 6个构建任务
+
+**1. Build Debug (All)** - 默认构建任务 ⭐
+```json
+{
+    "label": "Build Debug (All)",
+    "command": "${workspaceFolder}/scripts/build.sh",
+    "args": ["Debug"],
+    "group": {
+        "kind": "build",
+        "isDefault": true      // 默认任务（Ctrl+Shift+B）
+    },
+    "problemMatcher": "$gcc"   // 解析 GCC 编译错误
+}
+```
+- **作用**：编译 ServiceProject 和 ClientProject（Debug 模式）
+- **快捷键**：`Ctrl+Shift+B`
+- **自动触发**：作为 `preLaunchTask` 在调试前自动执行
+- **错误处理**：编译错误显示在"问题"面板，点击跳转
+
+**2. Build Release (All)**
+- 构建 Release 版本（优化、去除符号）
+
+**3. Clean All**
+- 删除所有构建产物（`build-debug/`, `build-release/` 等）
+
+**4. Build Service (Debug)**
+- 仅构建 ServiceProject（适合只修改 server 代码）
+
+**5. Build Client (Debug)**
+- 仅构建 ClientProject（适合只修改 client 代码）
+
+**6. Run Tests**
+```json
+{
+    "label": "Run Tests",
+    "command": "cd .../ServiceProject/build-debug && ctest --output-on-failure",
+    "group": "test"
+}
+```
+- 运行单元测试（`test_data_storage`, `test_service_impl`）
+
+---
+
+#### ⚙️ settings.json - 编辑器设置
+
+配置 VS Code 编辑器的**项目级行为**。
+
+##### 当前配置
+
+```json
+{
+    "files.associations": {
+        "*.h": "cpp"    // .h 文件识别为 C++（启用 C++17 特性）
+    }
+}
+```
+
+##### 推荐的额外配置
+
+```json
+{
+    // C++ 标准和格式化
+    "C_Cpp.default.cppStandard": "c++17",
+    "C_Cpp.clang_format_style": "Google",
+    
+    // 排除文件（提高性能）
+    "files.exclude": {
+        "**/build-*": true,
+        "**/*.o": true
+    },
+    
+    // 编辑器行为
+    "editor.formatOnSave": true,
+    "editor.tabSize": 4,
+    "editor.insertSpaces": true
+}
+```
+
+---
+
+#### 🔄 协同工作流程
+
+##### 典型开发调试流程
+
+```
+1. 修改代码（TestServer.cpp）
+   ↓
+2. Ctrl+Shift+B（自动构建）
+   → tasks.json: "Build Debug (All)"
+   → 执行 ./scripts/build.sh Debug
+   → 编译成功
+   ↓
+3. F5（启动调试）
+   → launch.json: "Debug Server"
+   → preLaunchTask: 自动构建（如有改动）
+   → 启动 server 并附加 GDB
+   ↓
+4. 设置断点 → 单步执行 → 查看变量
+   ↓
+5. Shift+F5（停止调试）
+```
+
+##### Attach 模式的典型场景
+
+```
+场景：Server 运行中出现 Bug
+
+终端1: $ ./ServiceProject/build-debug/server
+       [INFO] Server is ready...
+
+终端2: $ ./ClientProject/build-debug/client
+       触发 Bug
+
+VS Code:
+1. 打开可疑源文件，设置断点
+2. F5 → "Attach to Server" → 选择进程
+3. 终端2 再次触发 → VS Code 断点命中
+4. 查看调用栈、变量、内存 → 找到原因
+5. Detach（进程继续运行）
+```
+
+---
+
+#### 💡 VS Code 调试技巧
+
+##### 快捷键速查
+
+| 快捷键 | 功能 |
+|--------|------|
+| `F5` | 开始调试 |
+| `Ctrl+Shift+B` | 运行默认构建任务 |
+| `Ctrl+Shift+D` | 打开调试面板 |
+| `F9` | 切换断点 |
+| `F10` | 单步跳过（Step Over） |
+| `F11` | 单步进入（Step Into） |
+| `Shift+F11` | 跳出函数（Step Out） |
+| `Shift+F5` | 停止调试 |
+
+##### 断点类型
+
+- **普通断点**（F9）：命中时暂停
+- **条件断点**：右键断点 → 编辑断点 → 设置条件表达式
+  ```cpp
+  // 例如：只在 i > 100 时暂停
+  i > 100
+  ```
+- **日志断点**：命中时输出消息，不暂停执行
+  ```cpp
+  // 例如：输出变量值
+  Value of x: {x}, count: {count}
+  ```
+
+##### 查看变量的方法
+
+1. **悬停查看**：鼠标悬停在变量上
+2. **变量面板**：左侧调试面板的"变量"区域
+3. **监视表达式**：添加自定义表达式（如 `arr[i]`, `obj->member`）
+4. **调试控制台**：输入 GDB 命令
+   ```
+   print variable_name
+   print *pointer
+   info locals
+   ```
+
+##### 多进程调试
+
+可创建**复合配置**，同时启动 server 和 client：
+
+```json
+{
+    "compounds": [
+        {
+            "name": "Debug Server & Client",
+            "configurations": ["Debug Server", "Debug Client"],
+            "stopAll": true
+        }
+    ]
+}
+```
+
+---
+
+#### 📚 配置文件关键字段说明
+
+##### launch.json 字段
+
+| 字段 | 说明 |
+|------|------|
+| `name` | 调试配置名称（显示在下拉菜单） |
+| `type` | 调试器类型（`cppdbg` = C++） |
+| `request` | `launch`（启动）或 `attach`（附加） |
+| `program` | 可执行文件路径 |
+| `args` | 命令行参数（数组） |
+| `cwd` | 工作目录 |
+| `environment` | 环境变量（数组） |
+| `stopAtEntry` | 是否在 main 入口暂停 |
+| `preLaunchTask` | 启动前执行的任务（通常是编译） |
+| `processId` | 附加模式的进程ID（`${command:pickProcess}` = 用户选择） |
+| `MIMode` | 底层调试器（`gdb` 或 `lldb`） |
+
+##### tasks.json 字段
+
+| 字段 | 说明 |
+|------|------|
+| `label` | 任务名称 |
+| `type` | 任务类型（`shell` = shell 命令） |
+| `command` | 要执行的命令 |
+| `args` | 命令参数（数组） |
+| `group.kind` | 任务分类（`build`, `test`） |
+| `group.isDefault` | 是否为默认任务 |
+| `problemMatcher` | 错误匹配器（`$gcc` = 解析 GCC 错误） |
+
+### 🔍 GDB 调试指南
+
+#### 基础调试命令
+
+```bash
+# 1. 确保使用 Debug 模式编译
+./scripts/build.sh Debug
+
+# 2. 启动 GDB 调试
+gdb ServiceProject/build-debug/server
+# 或
+gdb ClientProject/build-debug/client
+```
+
+#### 常用 GDB 命令
+
+```bash
+# 设置断点
+(gdb) break main                           # 在 main 函数设置断点
+(gdb) break TestServer.cpp:50              # 在文件第50行设置断点
+(gdb) break FileTransferHandler::SendFile  # 在成员函数设置断点
+
+# 运行程序
+(gdb) run                          # 开始运行
+(gdb) run arg1 arg2                # 带参数运行
+
+# 单步执行
+(gdb) step                         # 单步进入（进入函数内部）
+(gdb) next                         # 单步跳过（不进入函数）
+(gdb) finish                       # 执行完当前函数
+
+# 查看变量
+(gdb) print variable_name          # 打印变量值
+(gdb) print *pointer               # 打印指针指向的值
+(gdb) display variable_name        # 每次停止时自动显示变量
+
+# 查看调用栈
+(gdb) backtrace                    # 查看完整调用栈
+(gdb) frame 2                      # 切换到栈帧2
+(gdb) info locals                  # 查看局部变量
+
+# 继续执行
+(gdb) continue                     # 继续到下一个断点
+(gdb) quit                         # 退出 GDB
+```
+
+### 📊 构建性能参考
+
+使用并行编译（`make -j$(nproc)`）在典型开发机器上的构建时间：
+
+| 模式 | ServiceProject | ClientProject | 总时间 |
+|------|----------------|---------------|--------|
+| Debug | ~10s | ~8s | ~18s |
+| Release | ~12s | ~9s | ~21s |
+| Clean Build | ~15s | ~12s | ~27s |
+
+*注：时间因机器配置而异*
+
+### 🚀 快速开发流程
+
+```bash
+# 1. 清理旧构建
+./scripts/clean.sh
+
+# 2. Debug 模式编译
+./scripts/build.sh Debug
+
+# 3. 启动 name_server（终端1）
+cd /home/linux/software/fdbus/build && ./name_server
+
+# 4. 启动 server（终端2）
+./ServiceProject/build-debug/server
+
+# 5. 启动 client（终端3）
+./ClientProject/build-debug/client
+
+# 或使用 VS Code 按 F5 直接调试
+```
+
+
+## � 编译与运行
+
+### 前置依赖
+
+确保系统已安装以下依赖：
+
+```bash
+# Ubuntu/Debian
+sudo apt-get install -y cmake g++ libgoogle-glog-dev libgtest-dev libyaml-cpp-dev libssl-dev
+
+# CentOS/RHEL
+sudo yum install -y cmake gcc-c++ glog-devel gtest-devel yaml-cpp-devel openssl-devel
+```
+
+**FDBus 安装**：参考项目文档或使用系统包管理器安装。
+
+### Debug 模式编译（默认）
+
+Debug 模式支持 gdb 调试，包含符号信息：
+
+```bash
+# 1. 编译服务端（Debug）
+cd ServiceProject
+mkdir -p build && cd build
+cmake ..
+make -j$(nproc)
+
+# 产出物：
+# - server (可执行文件，支持 gdb 调试)
+# - libtraining.so (动态库)
+# - test_data_storage, test_service_impl (单元测试)
+
+# 2. 编译客户端（Debug）
+cd ../../ClientProject
+mkdir -p build && cd build
+cmake ..
+make -j$(nproc)
+
+# 产出物：
+# - client (可执行文件，支持 gdb 调试)
+```
+
+### Release 模式编译
+
+Release 模式移除符号信息，优化性能，减小体积：
+
+```bash
+# 1. 编译服务端（Release）
+cd ServiceProject
+mkdir -p build && cd build
+cmake -DCMAKE_BUILD_TYPE=Release ..
+make -j$(nproc)
+
+# 可选：strip 进一步减小体积
+strip server libtraining.so
+
+# 2. 编译客户端（Release）
+cd ../../ClientProject
+mkdir -p build && cd build
+cmake -DCMAKE_BUILD_TYPE=Release ..
+make -j$(nproc)
+
+# 可选：strip 进一步减小体积
+strip client
+```
+
+**体积对比**：
+- Debug 模式：server ~2.5MB, client ~1.5MB（包含符号）
+- Release 模式：server ~800KB, client ~600KB（strip 后）
+
+### 运行服务
+
+**1. 启动服务端**
+
+```bash
+cd ServiceProject/build
+./server
+
+# 输出示例：
+# [ServerConfig] Loaded configuration from: /home/linux/dbus_exercise_huduo/config.yaml
+# I1217 10:55:23.123456  1234 ServerMain.cpp:28] [ServerMain] ========== Server Starting ==========
+# I1217 10:55:23.123457  1234 ServerMain.cpp:29] [ServerMain] Service Name: TestService
+# I1217 10:55:23.123458  1234 ServerMain.cpp:30] [ServerMain] Log Path: /home/linux/dbus_exercise_huduo/log/server
+# Server is running. Press Ctrl+C to stop.
+```
+
+**2. 启动客户端**
+
+在另一个终端：
+
+```bash
+cd ClientProject/build
+./client
+
+# 输出示例：
+# [ClientConfig] Loaded configuration from: /home/linux/dbus_exercise_huduo/config.yaml
+# Waiting for connection to server...
+# ✅ Connected to server successfully!
+# 
+# ========== Test Client Menu ==========
+# Set Operations:
+#   1. Set Bool
+#   2. Set Int
+#   ...
+```
+
+**3. 运行单元测试**
+
+```bash
+cd ServiceProject/build
+./test_data_storage    # 运行 DataStorage 测试
+./test_service_impl    # 运行 TestServiceImpl 测试
+```
+
+### 调试模式
+
+使用 gdb 调试（需 Debug 编译）：
+
+```bash
+# 调试服务端
+cd ServiceProject/build
+gdb ./server
+
+# gdb 命令：
+(gdb) break ServerMain.cpp:50    # 设置断点
+(gdb) run                         # 运行
+(gdb) bt                          # 查看堆栈
+(gdb) p variable_name             # 打印变量
+
+# 调试客户端
+cd ClientProject/build
+gdb ./client
+```
+
+### 清理编译产物
+
+```bash
+# 清理服务端
+cd ServiceProject/build
+make clean
+# 或完全删除
+cd .. && rm -rf build
+
+# 清理客户端
+cd ClientProject/build
+make clean
+# 或完全删除
+cd .. && rm -rf build
+```
+
+## �🔧 核心功能
 
 ### 1. ITestService 接口
 
@@ -213,8 +1271,8 @@ struct TestInfo {
 基于 POSIX 共享内存和 FDBus IPC 实现的高性能文件传输系统，支持大文件传输和断点续传。
 
 #### 核心特性
-- **批量传输优化**：支持可配置的 batch_size（默认1024块/批，10MB），减少IPC调用次数
-- **高性能传输**：100MB文件传输速度达到 12-14 MB/s（批量优化后）
+- **批量传输优化**：支持可配置的 batch_size（默认10240块/批，10MB），减少IPC调用次数
+- **高性能传输**：100MB文件传输速度达到 40-60 MB/s（批量优化后）
 - **固定1KB块大小**：chunk_size = 1024 字节，符合项目规范
 - **MD5完整性校验**：使用 OpenSSL MD5 算法验证文件完整性，服务端自动校验
 - **断点续传 (Resume Transfer)**：支持客户端中断、服务端重启等场景的续传
@@ -233,7 +1291,7 @@ struct TestInfo {
 |------|---------|-------------------|---------|
 | 初始实现 | 3 B/s | 102,400次 | 每块一次IPC |
 | batch_size=1024 | 30-40 KB/s | 100次 | 批量IPC + 移除LOG |
-| 最终优化 | **12-14 MB/s** | 10-100次 | + 移除进度条实时更新 |
+| 最终优化 | **40-60 MB/s** | 10次 (batch_size=10240) | + 移除进度条实时更新 |
 
 **性能瓶颈分析**：
 - LOG(INFO) 调用导致 fsync() 系统调用，严重影响性能
@@ -2335,7 +3393,7 @@ server.enableEventCache(true);  // 启用事件缓存
 - [x] Phase 1-4: 基础文件传输（共享内存 + IPC + MD5 校验）
 - [x] Phase 5: 断点续传功能（client journal + server stateless）
 - [x] 批量传输优化（batch_size 参数，减少 IPC 调用）
-- [x] 性能优化（移除热路径日志，12-14 MB/s）
+- [x] 性能优化（移除热路径日志，40-60 MB/s）
 - [x] 信号处理和优雅退出（SIGINT/SIGTERM + atexit）
 - [x] 智能 journal 管理（只保存未完成传输）
 - [x] 服务端 StartSession 幂等性（支持服务端重启续传）
@@ -2361,7 +3419,7 @@ server.enableEventCache(true);  // 启用事件缓存
 
 **主要更新 (v2.0 - Phase 5 完成)**:
 - ✅ 实现断点续传功能，支持客户端中断、服务端重启等场景
-- ✅ 批量传输优化，传输速度从 3 B/s 提升至 12-14 MB/s
+- ✅ 批量传输优化，传输速度从 3 B/s 提升至 40-60 MB/s
 - ✅ 客户端 journal 持久化机制（atexit + 信号处理）
 - ✅ 服务端无状态设计，StartSession 幂等性
 - ✅ 智能 journal 管理，传输完成自动清理

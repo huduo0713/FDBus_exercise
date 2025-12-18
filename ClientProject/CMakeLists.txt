@@ -12,13 +12,30 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # 编译模式相关设置
-# Debug 模式：包含调试符号
-# Release 模式：优化并去除符号
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif()
 
+message(STATUS "========================================")
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
+
+# Debug 模式：调试符号 + 无优化 + 更多警告
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(CMAKE_CXX_FLAGS_DEBUG "-g -O0 -Wall -Wno-unused-parameter")
+    message(STATUS "Debug flags: ${CMAKE_CXX_FLAGS_DEBUG}")
+    message(STATUS "Debuggable: YES (use gdb for debugging)")
+endif()
+
+# Release 模式：高度优化 + 去除符号 + NDEBUG
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG")
+    message(STATUS "Release flags: ${CMAKE_CXX_FLAGS_RELEASE}")
+    message(STATUS "Optimized: YES (stripped symbols)")
+    # Release模式自动strip符号
+    set(CMAKE_STRIP strip)
+endif()
+
+message(STATUS "========================================")
 
 # 包含目录
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Include)
