@@ -40,6 +40,15 @@ message(STATUS "========================================")
 # 包含目录
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Include)
 
+# ServiceProject 库配置（链接 libtraining.so）
+set(SERVICE_PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../ServiceProject")
+set(SERVICE_INCLUDE_DIR "${SERVICE_PROJECT_ROOT}/Include")
+string(TOLOWER ${CMAKE_BUILD_TYPE} CMAKE_BUILD_TYPE_LOWER)
+set(SERVICE_LIB_DIR "${SERVICE_PROJECT_ROOT}/build-${CMAKE_BUILD_TYPE_LOWER}")
+
+include_directories(${SERVICE_INCLUDE_DIR})
+link_directories(${SERVICE_LIB_DIR})
+
 # FDBus 库配置
 set(FDBUS_ROOT "/home/linux/software/fdbus")
 set(FDBUS_INCLUDE_DIR "${FDBUS_ROOT}/public")
@@ -55,15 +64,12 @@ find_package(OpenSSL REQUIRED)
 # nlohmann-json 是 header-only 库，直接包含即可
 include_directories(/usr/include/nlohmann)
 
-# 收集源文件
+# 收集源文件（LogUtil、MD5Util、SharedMemory 从 libtraining.so 获取）
 file(GLOB CLIENT_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/LogUtil.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestClient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TestListenerImpl.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/ClientMain.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/Config.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/SharedMemory.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Sources/MD5Util.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/TransferJournal.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/ProgressBar.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Sources/FileTransferClient.cpp
@@ -72,6 +78,7 @@ file(GLOB CLIENT_SOURCES
 # 创建 client 可执行文件
 add_executable(client ${CLIENT_SOURCES})
 target_link_libraries(client
+    training  # ServiceProject 生成的动态库
     fdbus
     glog::glog
     yaml-cpp

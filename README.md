@@ -17,6 +17,22 @@
 
 ## 🏗️ 项目架构
 
+### 动态库共享架构
+
+本项目采用**动态库共享**设计，避免代码重复：
+- **ServiceProject** 生成 `libtraining.so` 动态库，包含所有共享代码
+- **ClientProject** 动态链接 `libtraining.so`，复用接口定义和工具类
+- 修改共享代码时，只需修改 ServiceProject，ClientProject 自动使用新版本
+
+**共享组件**（来自 libtraining.so）：
+- **接口定义**：ITestService.h, ITestListener.h, TestDataTypes.h, FDBusProtocol.h
+- **工具类**：LogUtil, MD5Util, SharedMemory
+- **文件传输**：FileTransferHandler（服务端）、TransferJournal、FileTransferMetadata
+
+**独立组件**：
+- **ServiceProject**：DataStorage, TestServiceImpl, TestServer, ServerMain, ServerConfig
+- **ClientProject**：TestClient, TestListenerImpl, ClientMain, FileTransferClient, ProgressBar, ClientConfig
+
 ```
 dbus_exercise_huduo/
 ├── README.md                      # 项目说明文档（包含完整构建、调试、文件传输文档）
@@ -32,67 +48,59 @@ dbus_exercise_huduo/
 │   ├── tasks.json                 # 构建任务（6个任务）
 │   └── settings.json              # 编辑器设置
 ├── ServiceProject/                # 服务端工程
-│   ├── CMakeLists.txt             # 服务端构建配置（支持 Debug/Release）
-│   ├── Include/                   # 头文件目录
-│   │   ├── ITestService.h         # 服务接口定义（纯虚类）
-│   │   ├── ITestListener.h        # 监听器接口定义（纯虚类）
-│   │   ├── TestDataTypes.h        # 数据结构定义
-│   │   ├── FDBusProtocol.h        # FDBus 协议定义（方法ID、广播ID）
+│   ├── CMakeLists.txt             # 服务端构建配置（生成 libtraining.so）
+│   ├── Include/                   # 头文件目录（共享给 ClientProject）
+│   │   ├── ITestService.h         # 【共享】服务接口定义 + FileTransferMetadata
+│   │   ├── ITestListener.h        # 【共享】监听器接口定义
+│   │   ├── TestDataTypes.h        # 【共享】数据结构定义
+│   │   ├── FDBusProtocol.h        # 【共享】FDBus 协议定义（方法ID、广播ID）
 │   │   ├── DataStorage.h          # 数据存储单例类
 │   │   ├── TestServiceImpl.h      # ITestService 实现类
 │   │   ├── TestServer.h           # FDBus Server 封装类
-│   │   ├── FileTransferHandler.h  # 文件传输服务端处理器
-│   │   ├── SharedMemory.h         # POSIX 共享内存封装
-│   │   ├── TransferJournal.h      # 传输日志（JSON格式）
-│   │   ├── MD5Util.h              # MD5 校验工具（OpenSSL）
-│   │   ├── Config.h               # 配置加载器（yaml-cpp）
-│   │   └── LogUtil.h              # 日志工具类（glog）
+│   │   ├── FileTransferHandler.h  # 【共享】文件传输服务端处理器
+│   │   ├── SharedMemory.h         # 【共享】POSIX 共享内存封装
+│   │   ├── TransferJournal.h      # 【共享】传输日志（JSON格式）
+│   │   ├── MD5Util.h              # 【共享】MD5 校验工具（OpenSSL）
+│   │   ├── Config.h               # 服务端配置加载器（ServerConfig）
+│   │   └── LogUtil.h              # 【共享】日志工具类（glog）
 │   ├── Sources/                   # 源文件目录
 │   │   ├── DataStorage.cpp        # 键值存储实现
 │   │   ├── TestServiceImpl.cpp    # 服务接口实现
 │   │   ├── TestServer.cpp         # FDBus 服务端实现
 │   │   ├── ServerMain.cpp         # 服务器可执行文件入口
-│   │   ├── FileTransferHandler.cpp # 文件接收、组装、校验
-│   │   ├── SharedMemory.cpp       # 共享内存操作
-│   │   ├── TransferJournal.cpp    # 传输状态持久化
-│   │   ├── MD5Util.cpp            # MD5 计算实现
-│   │   ├── Config.cpp             # 配置解析实现
-│   │   └── LogUtil.cpp            # 日志初始化
+│   │   ├── FileTransferHandler.cpp # 【libtraining.so】文件接收、组装、校验
+│   │   ├── SharedMemory.cpp       # 【libtraining.so】共享内存操作
+│   │   ├── TransferJournal.cpp    # 【libtraining.so】传输状态持久化
+│   │   ├── MD5Util.cpp            # 【libtraining.so】MD5 计算实现
+│   │   ├── Config.cpp             # 服务端配置解析实现
+│   │   └── LogUtil.cpp            # 【libtraining.so】日志初始化
 │   ├── Tests/                     # 单元测试目录（GTest）
 │   │   ├── test_data_storage.cpp  # DataStorage 单元测试
 │   │   └── test_service_impl.cpp  # TestServiceImpl 单元测试
-│   ├── build-debug/               # Debug 构建输出（.gitignore）
+│   ├── build-debug/               # Debug 构建输出（生成 libtraining.so）
 │   └── build-release/             # Release 构建输出（.gitignore）
 └── ClientProject/                 # 客户端工程
-    ├── CMakeLists.txt             # 客户端构建配置（支持 Debug/Release）
-    ├── Include/                   # 头文件目录
-    │   ├── ITestService.h         # 共享：服务接口定义
-    │   ├── ITestListener.h        # 共享：监听器接口定义
-    │   ├── TestDataTypes.h        # 共享：数据结构定义
-    │   ├── FDBusProtocol.h        # 共享：协议定义
+    ├── CMakeLists.txt             # 客户端构建配置（链接 libtraining.so）
+    ├── Include/                   # 头文件目录（仅客户端特有组件）
     │   ├── TestClient.h           # FDBus Client 封装类
     │   ├── TestListenerImpl.h     # ITestListener 实现类
     │   ├── FileTransferClient.h   # 文件传输客户端（分块、断点续传）
-    │   ├── SharedMemory.h         # 共享：POSIX 共享内存封装
-    │   ├── TransferJournal.h      # 共享：传输日志
-    │   ├── MD5Util.h              # 共享：MD5 校验工具
     │   ├── ProgressBar.h          # 进度条显示（终端UI）
-    │   ├── Config.h               # 共享：配置加载器
-    │   └── LogUtil.h              # 共享：日志工具类
+    │   ├── Config.h               # 客户端配置加载器（ClientConfig）
+    │   └── TransferJournal.h      # 客户端优化版传输日志
     ├── Sources/                   # 源文件目录
     │   ├── TestClient.cpp         # Client IPC 通信实现
     │   ├── TestListenerImpl.cpp   # 事件监听器实现
     │   ├── ClientMain.cpp         # 客户端主程序（交互式菜单）
     │   ├── FileTransferClient.cpp # 文件读取、批量传输、续传控制
-    │   ├── SharedMemory.cpp       # 共享内存操作
-    │   ├── TransferJournal.cpp    # 传输状态持久化
-    │   ├── MD5Util.cpp            # MD5 计算实现
     │   ├── ProgressBar.cpp        # 进度条渲染
-    │   ├── Config.cpp             # 配置解析实现
-    │   └── LogUtil.cpp            # 日志初始化
+    │   ├── Config.cpp             # 客户端配置解析实现
+    │   └── TransferJournal.cpp    # 客户端优化版传输状态持久化
     ├── build-debug/               # Debug 构建输出（.gitignore）
     └── build-release/             # Release 构建输出（.gitignore）
 ```
+
+**注**：标记【共享】的组件从 libtraining.so 获取，ClientProject 不再维护副本。
 
 ## 🧩 类设计与阅读指南
 
