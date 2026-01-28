@@ -1,5 +1,6 @@
 #include "TestClient.h"
 #include "LogUtil.h"
+#include "Config.h"
 #include <glog/logging.h>
 #include <fdbus/CFdbMessage.h>
 #include <cstring>  // for std::memcpy
@@ -13,6 +14,20 @@ TestClient::TestClient(const char* name, CBaseWorker* worker)
     : CBaseClient(name, worker)
     , m_listener(nullptr) {
     LOG(INFO) << "[TestClient] Client created with name: " << name;
+    
+    // 初始化 FileTransferClient（使用配置文件）
+    auto& config = ClientConfig::GetInstance();
+    auto& file_transfer_config = config.GetFileTransferConfig();
+    
+    m_file_transfer_client = std::make_unique<FileTransferClient>(
+        this,  // 传递 this 指针
+        file_transfer_config.shared_memory.name,
+        file_transfer_config.shared_memory.chunk_size,
+        file_transfer_config.shared_memory.batch_size,
+        file_transfer_config.client.journal_file
+    );
+    
+    LOG(INFO) << "[TestClient] FileTransferClient initialized";
 }
 
 TestClient::~TestClient() {
@@ -252,13 +267,35 @@ bool TestClient::SendFile(unsigned char* file_buf, size_t file_size) {
         return false;
     }
     
+    if (!m_file_transfer_client) {
+        LOG(ERROR) << "[TestClient] FileTransferClient not initialized";
+        return false;
+    }
+    
+    // 将 file_buf 解释为文件路径字符串（通过 reinterpret_cast 传递）
+    std::string file_path(reinterpret_cast<const char*>(file_buf), file_size);
+    
+    LOG(INFO) << "[TestClient] Interpreted file path: " << file_path;
+    
+    // 委托给 FileTransferClient 处理（默认支持断点续传）
+    return m_file_transfer_client->SendFile(file_path, true);
+}
+
+bool TestClient::SendFileMetadata(unsigned char* metadata_buf, size_t metadata_size) {
+    LOG(INFO) << "[TestClient] SendFileMetadata called with size: " << metadata_size;
+    
+    if (metadata_buf == nullptr || metadata_size == 0) {
+        LOG(ERROR) << "[TestClient] Invalid metadata buffer or size";
+        return false;
+    }
+    
     // 使用 CFdbSimpleSerializer 添加原始二进制数据
     CFdbSimpleSerializer serializer;
-    serializer.addRawData(file_buf, file_size);
+    serializer.addRawData(metadata_buf, metadata_size);
     
     CFdbSimpleDeserializer reply_data;
     if (!InvokeSync(static_cast<FdbMsgCode_t>(MethodId::METHOD_SEND_FILE), serializer, reply_data)) {
-        LOG(ERROR) << "[TestClient] SendFile failed";
+        LOG(ERROR) << "[TestClient] SendFileMetadata failed";
         return false;
     }
     
@@ -266,8 +303,28 @@ bool TestClient::SendFile(unsigned char* file_buf, size_t file_size) {
     reply_data >> result_byte;
     bool result = static_cast<bool>(result_byte);
     
-    LOG(INFO) << "[TestClient] SendFile returns: " << (result ? "success" : "failed");
+    LOG(INFO) << "[TestClient] SendFileMetadata returns: " << (result ? "success" : "failed");
     return result;
+}
+
+std::vector<FileTransferRecord> TestClient::GetIncompleteTransfers() {
+    if (!m_file_transfer_client) {
+        LOG(ERROR) << "[TestClient] FileTransferClient not initialized";
+        return {};
+    }
+    
+    return m_file_transfer_client->GetIncompleteTransfers();
+}
+
+bool TestClient::ResumeTransfer(const std::string& session_id) {
+    LOG(INFO) << "[TestClient] ResumeTransfer called: session=" << session_id;
+    
+    if (!m_file_transfer_client) {
+        LOG(ERROR) << "[TestClient] FileTransferClient not initialized";
+        return false;
+    }
+    
+    return m_file_transfer_client->ResumeTransfer(session_id);
 }
 
 // ==================== 订阅与广播处理 ====================

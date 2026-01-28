@@ -362,8 +362,8 @@ bool FileTransferClient::SendChunk(size_t batch_start_index,
                << (uint32_t)batch_start_index  // 批次起始块索引
                << (uint32_t)batch_count;       // 本批次块数量
     
-    // 调用 TestClient::SendFile 发送 IPC 消息
-    if (!m_client->SendFile(const_cast<unsigned char*>(serializer.buffer()), serializer.bufferSize())) {
+    // 调用 TestClient::SendFileMetadata 发送 IPC 消息（内部接口）
+    if (!m_client->SendFileMetadata(const_cast<unsigned char*>(serializer.buffer()), serializer.bufferSize())) {
         LOG(ERROR) << "Failed to send IPC message";
         return false;
     }

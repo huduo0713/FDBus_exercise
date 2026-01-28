@@ -2,7 +2,6 @@
 #include "TestListenerImpl.h"
 #include "LogUtil.h"
 #include "Config.h"
-#include "FileTransferClient.h"
 #include <glog/logging.h>
 #include <fdbus/CBaseWorker.h>
 #include <fdbus/CFdbContext.h>
@@ -118,19 +117,8 @@ int main(int argc, char* argv[]) {
         std::cout << "📢 Event notifications will appear automatically when data changes." << std::endl;
         std::cout << "📝 Note: Event messages may appear between menu prompts.\n" << std::endl;
         
-        // 初始化文件传输客户端（传递 TestClient 指针）
-        auto& file_transfer_config = config.GetFileTransferConfig();
-        FileTransferClient file_transfer_client(
-            &client,  // 传递 TestClient 指针以发送 IPC 消息
-            file_transfer_config.shared_memory.name,
-            file_transfer_config.shared_memory.chunk_size,
-            file_transfer_config.shared_memory.batch_size,
-            file_transfer_config.client.journal_file
-        );
-        LOG(INFO) << "[ClientMain] FileTransferClient initialized";
-        
         // 检查未完成的传输（Phase 3: 断点续传）
-        auto incomplete_transfers = file_transfer_client.GetIncompleteTransfers();
+        auto incomplete_transfers = client.GetIncompleteTransfers();
         if (!incomplete_transfers.empty()) {
             std::cout << "\n⚠️  Found " << incomplete_transfers.size() << " incomplete file transfer(s):" << std::endl;
             for (size_t i = 0; i < incomplete_transfers.size(); ++i) {
@@ -295,7 +283,9 @@ int main(int argc, char* argv[]) {
                 
                 std::cout << "\n📤 Sending file: " << file_path << std::endl;
                 
-                if (file_transfer_client.SendFile(file_path, true)) {
+                // 使用 ITestService 接口：将文件路径转换为 unsigned char*
+                if (client.SendFile(reinterpret_cast<unsigned char*>(const_cast<char*>(file_path.c_str())), 
+                                   file_path.size())) {
                     std::cout << "\n✅ File sent successfully!" << std::endl;
                 } else {
                     std::cout << "\n❌ Failed to send file!" << std::endl;
@@ -304,7 +294,7 @@ int main(int argc, char* argv[]) {
             }
             
             case 12: {  // List Incomplete Transfers
-                auto incomplete = file_transfer_client.GetIncompleteTransfers();
+                auto incomplete = client.GetIncompleteTransfers();
                 
                 if (incomplete.empty()) {
                     std::cout << "✅ No incomplete transfers found." << std::endl;
@@ -341,7 +331,7 @@ int main(int argc, char* argv[]) {
             }
             
             case 13: {  // Resume Transfer
-                auto incomplete = file_transfer_client.GetIncompleteTransfers();
+                auto incomplete = client.GetIncompleteTransfers();
                 
                 if (incomplete.empty()) {
                     std::cout << "✅ No incomplete transfers to resume." << std::endl;
@@ -371,7 +361,7 @@ int main(int argc, char* argv[]) {
                 const auto& selected = incomplete[idx - 1];
                 std::cout << "\n📤 Resuming transfer: " << selected.file_name << std::endl;
                 
-                if (file_transfer_client.ResumeTransfer(selected.session_id)) {
+                if (client.ResumeTransfer(selected.session_id)) {
                     std::cout << "\n✅ File transfer resumed and completed successfully!" << std::endl;
                 } else {
                     std::cout << "\n❌ Failed to resume file transfer!" << std::endl;

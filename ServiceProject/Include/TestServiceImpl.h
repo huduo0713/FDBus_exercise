@@ -42,8 +42,8 @@ public:
     TestInfo GetTestInfo() const override;
     
     // 文件传输接口
-    // 注意：file_buf 实际是 FileTransferMetadata 结构体指针
-    // file_size 应该等于 sizeof(FileTransferMetadata)
+    // 注意：file_buf 实际是 FileTransferMetadata 结构体的序列化数据
+    // file_size 是序列化数据的大小
     bool SendFile(unsigned char* file_buf, size_t file_size) override;
     
     /**

@@ -8,6 +8,8 @@
 #include "ITestListener.h"
 #include "FDBusProtocol.h"
 #include "TestDataTypes.h"
+#include "FileTransferClient.h"
+#include <memory>
 
 using namespace ipc::fdbus;
 
@@ -108,12 +110,37 @@ public:
     TestInfo GetTestInfo() const override;
     
     /**
-     * @brief 调用服务端 SendFile（发送文件数据）
-     * @param file_buf 文件缓冲区
-     * @param file_size 文件大小
-     * @return 是否调用成功
+     * @brief 发送文件（ITestService 接口实现）
+     * @param file_buf 文件路径字符串指针（可通过 reinterpret_cast 传递）
+     * @param file_size 文件路径长度
+     * @return 是否发送成功
+     * 
+     * 使用示例：
+     *   std::string path = "/path/to/file";
+     *   client.SendFile(reinterpret_cast<unsigned char*>(const_cast<char*>(path.c_str())), path.size());
      */
     bool SendFile(unsigned char* file_buf, size_t file_size) override;
+    
+    /**
+     * @brief 发送文件元数据到服务端（内部接口，由 FileTransferClient 调用）
+     * @param metadata_buf 序列化的元数据缓冲区
+     * @param metadata_size 缓冲区大小
+     * @return 是否发送成功
+     */
+    bool SendFileMetadata(unsigned char* metadata_buf, size_t metadata_size);
+    
+    /**
+     * @brief 获取未完成的文件传输记录
+     * @return 未完成的传输记录列表
+     */
+    std::vector<FileTransferRecord> GetIncompleteTransfers();
+    
+    /**
+     * @brief 恢复指定的文件传输
+     * @param session_id 会话ID
+     * @return 是否成功恢复
+     */
+    bool ResumeTransfer(const std::string& session_id);
     
     /**
      * @brief 订阅所有事件
@@ -141,6 +168,7 @@ protected:
 
 private:
     ITestListener* m_listener;  ///< 事件监听器
+    std::unique_ptr<FileTransferClient> m_file_transfer_client;  ///< 文件传输客户端（内部组件）
     
     /**
      * @brief 同步调用服务端方法
@@ -152,6 +180,9 @@ private:
     bool InvokeSync(FdbMsgCode_t method_id, 
                    CFdbSimpleSerializer& serializer,
                    CFdbSimpleDeserializer& reply_data);
+    
+    // FileTransferClient 需要访问 SendFileInternal
+    friend class FileTransferClient;
 };
 
 #endif // TEST_CLIENT_H

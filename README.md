@@ -392,8 +392,12 @@ FDBus Framework
      - `CompleteTransfer()` MD5校验和保存
    - `TestServer::HandleSendFile()` - 文件传输请求的入口
 
-9. **客户端文件传输**
-   - `FileTransferClient.h/cpp` - **核心类**，重点理解：
+9. **客户端文件传输架构**
+   - `TestClient.h/cpp` - **对外接口**，理解：
+     - `SendFile(unsigned char*, size_t)` - ITestService 接口实现（符合文档要求）
+     - 使用 `reinterpret_cast` 将文件路径字符串转换为 `unsigned char*`
+     - 内部集成 FileTransferClient 处理实际传输逻辑
+   - `FileTransferClient.h/cpp` - **内部组件**（通过 TestClient 封装），重点理解：
      - `SendFile()` 完整传输流程
      - 断点续传逻辑（加载 journal → 跳过已完成块）
      - 批量发送优化（10240块/批）
@@ -402,21 +406,28 @@ FDBus Framework
 
 10. **完整流程跟踪**（综合理解）
     - 在 `ClientMain.cpp` 中找到命令 11（发送文件）
+    - **关键**：通过 `reinterpret_cast` 将文件路径传递给 ITestService 接口
     - 跟踪调用链：
       ```
       ClientMain (命令11)
-        → FileTransferClient::SendFile()
-          → 计算MD5
-          → 加载Journal（检查续传）
-          → StartSession (IPC调用)
-          → 循环发送批次
-            → SharedMemory::Write() (写入共享内存)
-            → TestClient::SendFile() (IPC调用)
-              → TestServer::HandleSendFile()
-                → FileTransferHandler::ReceiveBatch()
-                  → 检查完成 → CompleteTransfer()
-          → 删除Journal
+        → client.SendFile(reinterpret_cast<unsigned char*>(path.c_str()), path.size())
+          → TestClient::SendFile(unsigned char*, size_t)  ← ITestService 接口
+            → 解析为文件路径字符串 (reinterpret_cast)
+            → FileTransferClient::SendFile(file_path, resume=true)  ← 内部组件
+              → 计算MD5
+              → 加载Journal（检查续传）
+              → 循环发送批次
+                → SharedMemory::Write() (写入共享内存)
+                → SendChunk() → TestClient::SendFile(metadata_buf, size)  ← IPC 层
+                  → TestServer::HandleSendFile()
+                    → FileTransferHandler::ReceiveBatch()
+                      → 检查完成 → CompleteTransfer()
+              → 删除Journal
       ```
+    - **设计要点**：
+      - 符合文档接口：`virtual bool SendFile(unsigned char* file_buf, size_t file_size) = 0;`
+      - FileTransferClient 作为 TestClient 的私有成员，对外透明
+      - 架构统一：所有接口通过 TestClient 暴露
 
 **阶段性验证**：此时你应该能够理解整个文件传输的流程，包括性能优化点和断点续传机制。
 
